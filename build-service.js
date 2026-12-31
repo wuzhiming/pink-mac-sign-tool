@@ -119,7 +119,7 @@ class BuildService {
         const duplicate = existing();
         if (duplicate) return duplicate;
         if (this.waiting().length >= LIMIT) fail(429, 'QUEUE_FULL', '已有 10 个任务在排队，请等一个任务开始后再提交。');
-        const task = { id: randomUUID(), ...args, sha: ref.sha, version: ref.version ?? null,
+        const task = { id: randomUUID(), ...args, sha: ref.sha, version: ref.version ?? null, committedAt: ref.committedAt ?? null,
             createdAt: new Date().toISOString(), status: 'queued', jobs: {} };
         this.save(task, key || null);
         this.requestSync(true);
@@ -264,9 +264,15 @@ class BuildService {
         for (const run of runs) {
             const old = known.get(run.id);
             const completed = run.status === 'completed';
+            const committedAt = (run.head_commit?.id === run.head_sha ? run.head_commit.timestamp : null)
+                ?? (old?.sha === run.head_sha ? old.committedAt : undefined);
             // 修正旧缓存中已结束但仍显示为准备中的平台。
             if (old?.completedAt && old.attempt === run.run_attempt && completed &&
-                !Object.values(old.jobs).some(job => job.status === 'preparing')) continue;
+                !Object.values(old.jobs).some(job => job.status === 'preparing')) {
+                // 旧记录直接从工作流列表补齐提交时间，无需重读 Job 和日志。
+                if (!old.committedAt && committedAt && old.sha === run.head_sha) this.save({ ...old, committedAt });
+                continue;
+            }
             const jobs = await this.github.jobs(run.id, completed);
             const task = (old && this.tasks.get(old.id)) || { id: 'gh-' + run.id, branch: run.head_branch, sha: run.head_sha,
                 createdAt: run.created_at, runId: run.id, team: '', jobs: {} };
@@ -280,7 +286,7 @@ class BuildService {
             const cancelling = task.status === 'cancelling' && run.run_attempt === 1 && Date.now() - task.cancelAt < 120000;
             const result = ['success', 'cancelled'].includes(run.conclusion) ? run.conclusion : 'failed';
             this.save({
-                ...task, jobs, sha: run.head_sha, attempt: run.run_attempt, number: run.run_number,
+                ...task, jobs, sha: run.head_sha, committedAt, attempt: run.run_attempt, number: run.run_number,
                 version: task.sha === run.head_sha ? task.version : undefined,
                 status: completed ? result : cancelling ? 'cancelling' : 'running',
                 completedAt: completed ? run.updated_at : null,
@@ -289,22 +295,23 @@ class BuildService {
         }
         if (!this.running().length) await this.dispatchNext();
         this.fillLinks();
-        await this.fillVersions();
+        await this.fillRevisions();
     }
 
-    // 旧队列和从 GitHub 同步的任务没有入队时的版本，按实际提交补齐并保存。
-    async fillVersions() {
-        const tasks = [...this.running(), ...this.waiting()].filter(task => task.version === undefined);
+    // 旧队列和从 GitHub 同步的任务按实际提交补齐版本和时间。
+    async fillRevisions() {
+        const tasks = [...this.running(), ...this.waiting()].filter(task => task.version === undefined || task.committedAt === undefined);
         for (const sha of new Set(tasks.map(task => task.sha))) {
-            let version;
+            let revision;
             try {
-                version = this.refs?.find(ref => ref.sha === sha)?.version ?? await this.github.version(sha);
+                revision = this.refs?.find(ref => ref.sha === sha) ?? await this.github.revision(sha);
             } catch {
                 continue;
             }
             for (const task of tasks) {
                 const current = this.tasks.get(task.id);
-                if (current?.sha === sha) this.save({ ...current, version });
+                if (current?.sha === sha) this.save({ ...current, version: current.version ?? revision.version,
+                    committedAt: current.committedAt ?? revision.committedAt ?? null });
             }
         }
     }
