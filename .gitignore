@@ -55,3 +55,6 @@ build/
 out/
 .next/
 .cache/
+
+# Local build queue and cached GitHub results
+/builds.sqlite*

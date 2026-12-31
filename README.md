@@ -1,9 +1,10 @@
-# PinK 开发工具：macOS 签名、公证与 SUD 日志解密
+# PinK 开发工具
 
-这是一个基于 Web 的自动化工具，用于对 macOS 二进制文件或应用包进行 **签名 (Signing)** 和 **公证 (Notarization)**。它简化了复杂的命令行操作，提供了实时的处理进度反馈。
+首页提供 PinK 自助打包。开发者可以选择分支和平台，查看进度并下载最近 7 天的安装包。另两个工具用于 macOS 签名与公证、SUD 日志解密。
 
 ## 🚀 功能特性
 
+- **PinK 自助打包**：网页和 AI 共用打包队列，支持 Windows、macOS 或双平台。
 - **自动识别**：自动扫描上传文件中的 Mach-O 二进制文件（如 `.dylib`, `.node`, 可执行文件等）。
 - **批量签名**：调用 `codesign` 对识别出的所有二进制文件进行强制签名。
 - **自动化公证**：集成 Apple `notarytool`，自动打包并上传至 Apple 服务器进行公证。
@@ -56,13 +57,61 @@ npm start
 
 访问地址：`http://localhost:3000`
 
-两个工具有独立路由，支持直接访问、刷新和浏览器前进后退：
+三个工具有独立路由，支持直接访问、刷新和浏览器前进后退。
 
+- `/build`：PinK 自助打包。
 - `/sign`：macOS 签名与公证。
 - `/logs`：SUD 日志解密及 AI 接口说明。
-- `/`：默认跳转到 `/sign`。
+- `/`：默认跳转到 `/build`。
 
-## 📖 使用指南
+## PinK 自助打包
+
+在运行 web-sign 的机器上安装 GitHub CLI，确保**运行 Node 服务的系统账号**能从 PATH 调用 `gh`。登录账号需要读取 PinK 仓库分支、文件和 Actions 日志，以及触发工作流的权限。可以先做只读检查。
+
+```bash
+gh auth status
+gh api repos/SUD-GLOBAL/PinK/actions/workflows/pink-release-ext.yml --jq .state
+```
+
+服务仅供可信内网使用。能访问打包接口的人可以通过服务器账号触发构建，工作流会使用发布机上的签名、上传和通知配置。请限制访问范围，并确保只有可信人员能往可打包分支写入代码。Team 只用于标注归属。
+
+### 使用与队列
+
+1. 在 `/build` 选择分支。列表只包含当前提交有 `.github/workflows/pink-release-ext.yml` 的分支，缓存 5 分钟，也可以手动刷新。
+2. 默认选择 `main` 和双平台，使用 `minified` 构建。苹果公证默认关闭，保留签名。单独选择 Windows 时不能启用公证。填写 Team 后，队列和历史都会显示归属。
+3. 提交后可关闭页面。服务按入队顺序逐个触发，每个双平台请求只占一位。最多 10 个任务等待，正在打包的任务另计。直接在 GitHub 启动的 Ext 任务也会显示，服务会等它们结束再派发。直接从 GitHub 发起的操作不受本地限额控制。
+4. 服务按分支名触发原工作流。派发前如果发现分支已更新或删除，会停止该任务并提示重新选择。校验和触发之间仍有短暂时间差，最终提交以 Actions 返回的 SHA 为准。
+5. 有活跃任务或页面访问时，服务约每 20 秒同步运行状态。页面按实际构建 Job 分别计时，点击运行编号可查看 Actions。最近 7 天的安装包按完成时间倒序排列，每页 10 组，同一次运行的各平台归在一起。某个平台失败时，另一个成功平台的安装包仍可下载。
+
+用单个 Node 进程启动，避免多个服务同时派发。Node 22.12 需要 `--experimental-sqlite`，仓库的 npm 脚本已包含此参数。SQLite 默认保存在项目根目录的 `builds.sqlite`，可通过 `PINK_BUILD_DB` 指定持久化文件路径，父目录需可写。重启后继续处理队列和已关联的 GitHub Run。派发途中丢失响应的任务标为 `unknown`，先检查 GitHub 是否已创建运行，再决定是否重新提交。
+
+服务只缓存任务和链接。成功的构建 Job 会从日志中提取 HTTPS 地址，下载直接访问 CDN。链接提取失败时保留 Actions 入口，约 5 分钟后再试。手动重跑时会识别新的 Job，复用未变的下载地址。同步时清理超过 7 天的已结束任务。
+
+### 打包 HTTP 接口
+
+网页的「让 AI 直接调用」会根据选项和访问地址生成说明。以下只读命令分别查询分支和最近 7 天的第 1 页。
+
+```bash
+curl -fsS http://localhost:3000/api/builds/branches
+curl -fsS 'http://localhost:3000/api/builds?days=7&page=1'
+```
+
+列表响应包含 `running`、`queue`、`history`、`page`、`pages`、`pageSize`、`total`、`lastSync` 和 `error`。首次同步时 `lastSync` 为 0，请稍后再查。任务中的 `jobs.windows` 和 `jobs.macos` 分别包含状态、起止时间和 `downloads`。
+
+下面的 POST **会发起真实打包**。请求体为 JSON，参数都可省略。平台支持 `both`、`windows`、`macos`，Team 最多 32 个字符。每次新任务生成一个请求标识，同一次请求超时重试时沿用原标识。
+
+```bash
+key=$(uuidgen)
+curl --fail-with-body -H 'Content-Type: application/json' -H "Idempotency-Key: $key" \
+  -d '{"branch":"main","platform":"both","notarize":false,"team":"QA"}' \
+  http://localhost:3000/api/builds
+```
+
+成功受理返回 `202` 和任务 `id`。每 20 秒查询 `GET /api/builds/{id}`，`position` 从 1 开始，未排队时为 0。状态从 `queued` 进入 `dispatching` 和 `running`，结束状态为 `success`、`failed`、`cancelled` 或 `unknown`。如果成功平台的 `downloads` 尚为空，稍后再查询链接。
+
+错误信息在 `error.code` 和 `error.message`。参数错误返回 400，相同请求标识提交不同参数返回 409，排队已满返回 `429 QUEUE_FULL`。GitHub 同步异常时保留队列和已有记录，暂停派发，恢复后继续。
+
+## macOS 签名与公证使用指南
 
 1. **上传文件**：将包含 macOS 二进制文件的 `.zip` 压缩包或单个二进制文件上传。
 2. **选择选项**：勾选“签名”和“公证”选项（建议两者都选以确保最佳兼容性）。

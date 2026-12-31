@@ -1,0 +1,237 @@
+const { DatabaseSync } = require('node:sqlite');
+const { randomUUID } = require('node:crypto');
+const { createGitHub } = require('./build-github');
+
+const WEEK = 7 * 86400000;
+const PAGE_SIZE = 10;
+const LIMIT = 10;
+const ACTIVE = ['dispatching', 'running'];
+const uncertain = '无法确认 GitHub 是否收到请求，请核对 Actions 记录，避免重复提交。';
+
+function fail(status, code, message) {
+    throw Object.assign(new Error(message), { status, code });
+}
+
+function options(body) {
+    const { branch = 'main', platform = 'both', notarize = false, team = '' } = body || {};
+    if (!body || Array.isArray(body) || Object.keys(body).some(k => !['branch', 'platform', 'notarize', 'team'].includes(k))
+        || typeof branch !== 'string' || !branch || !['both', 'windows', 'macos'].includes(platform)
+        || typeof notarize !== 'boolean' || (platform === 'windows' && notarize)
+        || typeof team !== 'string' || team.length > 32 || /[\x00-\x1f\x7f]/.test(team)) {
+        fail(400, 'INVALID_OPTIONS', '请检查分支、平台和公证选项。Team 最多 32 个字符。');
+    }
+    return { branch, platform, notarize, team: team.trim() };
+}
+
+// 单进程负责整个队列。每次状态变化立即落盘，浏览器断开不影响任务。
+class BuildService {
+    constructor(filename, github = createGitHub()) {
+        this.github = github;
+        this.db = new DatabaseSync(filename);
+        this.db.exec(`CREATE TABLE IF NOT EXISTS builds (
+            id TEXT PRIMARY KEY, request_key TEXT UNIQUE, record TEXT NOT NULL
+        )`);
+        this.tasks = new Map();
+        this.fetching = new Map();
+        for (const { record } of this.db.prepare('SELECT record FROM builds ORDER BY rowid').all()) {
+            const task = JSON.parse(record);
+            this.tasks.set(task.id, task);
+            // 发送后收到 run ID 之前进程退出，不能自动再发一次。
+            if (task.status === 'dispatching') this.finish(task, 'unknown', uncertain);
+        }
+        this.lastSync = 0;
+        this.lastVisit = 0;
+        this.lastBranches = 0;
+        this.error = '';
+    }
+
+    save(task, key = null) {
+        this.db.prepare(`INSERT INTO builds VALUES (?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET record=excluded.record`).run(task.id, key, JSON.stringify(task));
+        this.tasks.set(task.id, task);
+    }
+
+    finish(task, status, message) {
+        this.save({ ...task, status, message, completedAt: new Date().toISOString() });
+    }
+
+    async branches(refresh = false) {
+        if (Date.now() - this.lastBranches < (refresh ? 10000 : 300000)) return this.refs;
+        if (!this.loading) {
+            this.loading = this.github.branches().then(refs => {
+                this.lastBranches = Date.now();
+                this.refs = refs;
+                return refs;
+            }).finally(() => { this.loading = null; });
+        }
+        return this.loading;
+    }
+
+    all() { return [...this.tasks.values()]; }
+    waiting() { return this.all().filter(t => t.status === 'queued'); }
+    running() { return this.all().filter(t => ACTIVE.includes(t.status)); }
+
+    async submit(body, key) {
+        const args = options(body);
+        if (key && !/^[\w.:-]{1,128}$/.test(key)) fail(400, 'INVALID_KEY', '请求标识无效。');
+        const existing = () => {
+            const row = key && this.db.prepare('SELECT id FROM builds WHERE request_key=?').get(key);
+            if (!row) return null;
+            const task = this.tasks.get(row.id);
+            if (Object.keys(args).some(k => task[k] !== args[k])) fail(409, 'KEY_CONFLICT', '该请求标识已用于其他参数。');
+            return task;
+        };
+        const previous = existing();
+        if (previous) return previous;
+        const ref = (await this.branches()).find(r => r.name === args.branch);
+        if (!ref) fail(400, 'INVALID_BRANCH', '该分支不存在或不包含 PinK Release (Ext) 工作流。');
+        // 同时到达的请求可能共用分支查询，查询后同步完成去重、限额检查与写入。
+        const duplicate = existing();
+        if (duplicate) return duplicate;
+        if (this.waiting().length >= LIMIT) fail(429, 'QUEUE_FULL', '已有 10 个任务在排队，请等一个任务开始后再提交。');
+        const task = { id: randomUUID(), ...args, sha: ref.sha, createdAt: new Date().toISOString(), status: 'queued', jobs: {} };
+        this.save(task, key || null);
+        this.requestSync(true);
+        return task;
+    }
+
+    get(id) {
+        const task = this.tasks.get(id);
+        if (!task) fail(404, 'NOT_FOUND', '找不到打包任务。');
+        this.lastVisit = Date.now();
+        return { ...task, position: this.waiting().indexOf(task) + 1 };
+    }
+
+    list(page) {
+        this.lastVisit = Date.now();
+        this.requestSync();
+        const recent = this.all().filter(t => Date.parse(t.completedAt) >= Date.now() - WEEK)
+            .sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt));
+        const history = recent.filter(t => Object.values(t.jobs).some(job => job.status === 'success'));
+        const pages = Math.max(1, Math.ceil(history.length / PAGE_SIZE));
+        page = Math.min(page, pages);
+        return {
+            running: this.running(), queue: this.waiting(), limit: LIMIT,
+            history: history.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+            page, pages, total: history.length, pageSize: PAGE_SIZE,
+            lastSync: this.lastSync, error: this.error,
+            latestFailure: recent.find(t => ['failed', 'unknown'].includes(t.status)) || null
+        };
+    }
+
+    start() {
+        this.timer = setInterval(() => this.requestSync(), 5000);
+        this.timer.unref();
+        this.requestSync();
+    }
+
+    async close() {
+        clearInterval(this.timer);
+        await this.syncing;
+        while (this.fetching.size) await Promise.all(this.fetching.values());
+        this.db.close();
+    }
+
+    requestSync(force = false) {
+        if (this.syncing) return this.syncing;
+        const busy = this.waiting().length || this.running().length || Date.now() - this.lastVisit < 60000;
+        if (!force && !busy) return;
+        if (!force && Date.now() - this.lastCheck < 20000) return;
+        this.lastCheck = Date.now();
+        this.syncing = this.sync().then(() => {
+            this.error = '';
+            this.lastSync = Date.now();
+        }).catch(() => {
+            this.error = 'GitHub 同步失败，已暂停派发并保留现有记录。请检查服务器 gh 登录状态和网络。';
+        }).finally(() => { this.syncing = null; });
+        return this.syncing;
+    }
+
+    async sync() {
+        const runs = await this.github.runs(Date.now() - WEEK);
+        const known = new Map(this.all().filter(t => t.runId).map(t => [t.runId, t]));
+        // 新派发的 run 可能还未出现在列表里，也要跟踪跨过时间窗口的任务。
+        for (const task of this.running()) {
+            if (!runs.some(r => r.id === task.runId)) runs.push(await this.github.run(task.runId));
+        }
+        for (const run of runs) {
+            const old = known.get(run.id);
+            if (old?.completedAt && old.attempt === run.run_attempt && run.status === 'completed') continue;
+            const task = old || { id: 'gh-' + run.id, branch: run.head_branch, sha: run.head_sha,
+                createdAt: run.created_at, runId: run.id, team: '', jobs: {} };
+            const jobs = await this.github.jobs(run.id);
+            for (const [platform, job] of Object.entries(jobs)) {
+                const prior = task.jobs[platform];
+                if (prior?.jobId === job.jobId) {
+                    job.downloads = prior.downloads;
+                    job.retryAt = prior.retryAt;
+                }
+            }
+            const completed = run.status === 'completed';
+            this.save({
+                ...task, jobs, sha: run.head_sha, attempt: run.run_attempt, number: run.run_number,
+                status: completed ? run.conclusion === 'success' ? 'success' : run.conclusion === 'cancelled' ? 'cancelled' : 'failed' : 'running',
+                completedAt: completed ? run.updated_at : null,
+                message: task.sha !== run.head_sha ? 'GitHub 实际构建的提交与排队时不同，请核对版本。' : task.message
+            });
+        }
+        if (!this.running().length) await this.dispatchNext();
+        this.fillLinks();
+    }
+
+    fillLinks() {
+        for (const task of this.all()) {
+            if (Date.parse(task.completedAt) < Date.now() - WEEK) {
+                this.db.prepare('DELETE FROM builds WHERE id=?').run(task.id);
+                this.tasks.delete(task.id);
+                continue;
+            }
+            for (const [platform, job] of Object.entries(task.jobs)) {
+                if (job.status === 'success' && !Object.keys(job.downloads).length && !this.fetching.has(job.jobId)) {
+                    this.loadLinks(job, platform, task.id);
+                }
+            }
+        }
+    }
+
+    // 日志可能很大，取链接不阻塞队列和状态刷新。
+    loadLinks(job, platform, id) {
+        if (this.fetching.size >= 2 || job.retryAt > Date.now()) return;
+        const load = this.github.links(job.jobId, platform).catch(() => ({})).then(links => {
+            const task = this.tasks.get(id);
+            const current = task?.jobs[platform];
+            if (current?.jobId !== job.jobId) return;
+            current.downloads = links;
+            if (!Object.keys(links).length) current.retryAt = Date.now() + 300000;
+            this.save(task);
+        }).catch(() => {
+            this.error = '下载地址缓存写入失败，请检查服务器存储空间。';
+        }).finally(() => {
+            this.fetching.delete(job.jobId);
+            this.fillLinks();
+        });
+        this.fetching.set(job.jobId, load);
+    }
+
+    async dispatchNext() {
+        for (const task of this.waiting()) {
+            if (await this.github.head(task.branch) !== task.sha) {
+                this.lastBranches = 0;
+                this.finish(task, 'failed', '排队期间分支已更新，请刷新分支后重新提交。');
+                continue;
+            }
+            this.save({ ...task, status: 'dispatching' });
+            let runId;
+            try {
+                runId = await this.github.dispatch(task);
+            } catch {
+                this.finish(task, 'unknown', uncertain);
+                return;
+            }
+            this.save({ ...task, runId, status: 'running' });
+            return;
+        }
+    }
+}
+
+module.exports = { BuildService, fail };

@@ -1,21 +1,4 @@
 (() => {
-    const signTab = document.getElementById('sign-tab');
-    const decryptTab = document.getElementById('decrypt-tab');
-    const signPanel = document.getElementById('sign-panel');
-    const decryptPanel = document.getElementById('decrypt-panel');
-    function selectTool(decrypt) {
-        signPanel.classList.toggle('hidden', decrypt);
-        decryptPanel.classList.toggle('hidden', !decrypt);
-        signTab.classList.toggle('active', !decrypt);
-        decryptTab.classList.toggle('active', decrypt);
-        const activeTab = decrypt ? decryptTab : signTab;
-        const inactiveTab = decrypt ? signTab : decryptTab;
-        activeTab.setAttribute('aria-current', 'page');
-        inactiveTab.removeAttribute('aria-current');
-        document.title = decrypt ? 'SUD 日志解密 · PinK 开发工具' : 'macOS 签名与公证 · PinK 开发工具';
-    }
-    selectTool(/^\/logs\/?$/.test(location.pathname));
-
     const form = document.getElementById('decrypt-form');
     const input = document.getElementById('log-file');
     const button = document.getElementById('decrypt-btn');

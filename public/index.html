@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PinK 开发工具 · 签名与日志解密</title>
+    <title>PinK 开发工具 · 自助打包</title>
     <link rel="stylesheet" href="/style.css">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap" rel="stylesheet">
     <script src="/socket.io/socket.io.js"></script>
@@ -18,15 +18,75 @@
     <div class="container">
         <header>
             <h1>PinK 开发工具</h1>
-            <p class="subtitle">macOS 签名与公证 · SUD 日志解密</p>
+            <p class="subtitle">自助打包 · macOS 签名与公证 · SUD 日志解密</p>
         </header>
 
         <nav class="tool-tabs" aria-label="选择工具">
-            <a id="sign-tab" class="tool-tab active" href="/sign" aria-current="page">macOS 签名与公证</a>
+            <a id="build-tab" class="tool-tab active" href="/build" aria-current="page">自助打包</a>
+            <a id="sign-tab" class="tool-tab" href="/sign">macOS 签名与公证</a>
             <a id="decrypt-tab" class="tool-tab" href="/logs">SUD 日志解密</a>
         </nav>
         <main>
-        <section id="sign-panel" class="glass-panel" aria-label="macOS 签名与公证">
+        <section id="build-panel" class="glass-panel" aria-label="PinK 自助打包">
+            <div class="build-heading">
+                <h2>PinK 自助打包</h2>
+                <span id="build-live" class="build-meta">正在同步 GitHub…</span>
+            </div>
+            <div class="build-activity">
+                <div id="build-running"></div>
+                <details id="build-wait" hidden>
+                    <summary id="build-count"></summary>
+                    <ol id="build-queue"></ol>
+                </details>
+            </div>
+            <p id="build-sync" class="build-error" role="status" hidden></p>
+            <form id="build-form">
+                <div class="build-fields">
+                    <div>
+                        <div class="build-heading">
+                            <label for="build-branch">分支</label>
+                            <span class="build-meta" id="build-sha"></span>
+                            <button type="button" class="build-action" id="build-refresh">刷新分支</button>
+                        </div>
+                        <select id="build-branch" required disabled><option value="">正在读取分支…</option></select>
+                    </div>
+                    <label>Team <span class="build-meta">（选填）</span>
+                        <input id="build-team" type="text" maxlength="32" placeholder="例如，编辑器组">
+                    </label>
+                    <div>打包平台
+                        <div class="build-platform" role="group" aria-label="打包平台">
+                            <button type="button" data-platform="both" aria-pressed="true">双平台</button>
+                            <button type="button" data-platform="windows" aria-pressed="false">Windows</button>
+                            <button type="button" data-platform="macos" aria-pressed="false">macOS</button>
+                        </div>
+                    </div>
+                    <label class="build-check">
+                        <input type="checkbox" id="build-notarize">苹果公证
+                        <span id="build-note" class="build-meta">关闭时仍保留签名</span>
+                    </label>
+                </div>
+                <p id="build-validation" class="build-error" role="alert" hidden></p>
+                <button class="primary-btn" id="build-submit" disabled>开始打包</button>
+            </form>
+            <p id="build-feedback" role="status" hidden></p>
+            <section class="build-history">
+                <div class="build-heading"><h3>最近 7 天的安装包</h3><span id="build-total" class="build-meta"></span></div>
+                <div id="build-history"></div>
+                <div id="build-pages" hidden>
+                    <button class="secondary-btn" id="build-prev">上一页</button>
+                    <span id="build-page"></span>
+                    <button class="secondary-btn" id="build-next">下一页</button>
+                </div>
+            </section>
+            <details class="api-help">
+                <summary>让 AI 直接调用 · 打包接口说明</summary>
+                <p class="section-description">说明会同步上方选项。把它复制给能访问此内网地址的 AI，即可提交打包、查询进度和获取下载链接。</p>
+                <textarea id="build-ai" class="api-instructions" aria-label="可复制给 AI 的打包接口说明" readonly rows="12" spellcheck="false"></textarea>
+                <button id="build-copy" class="secondary-btn">复制给 AI</button>
+                <span id="build-copied" class="copy-status" role="status"></span>
+            </details>
+        </section>
+        <section id="sign-panel" class="glass-panel hidden" aria-label="macOS 签名与公证">
             <h2>macOS 签名与公证</h2>
             <p class="section-description">上传二进制文件或 ZIP，按所选选项进行代码签名、苹果公证和执行权限设置，完成后下载处理后的 ZIP。</p>
             <section class="upload-section">
@@ -130,6 +190,7 @@
         </footer>
     </div>
 
+    <script src="/build.js"></script>
     <script src="/app.js"></script>
     <script src="/logs.js"></script>
     <script src="/sign-help.js"></script>
