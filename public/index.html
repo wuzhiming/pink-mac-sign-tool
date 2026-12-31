@@ -53,6 +53,9 @@
             <p id="build-sync" class="build-error" role="status" hidden></p>
             <form id="build-form">
                 <div class="build-fields">
+                    <label>Team <span class="build-meta">（选填）</span>
+                        <input id="build-team" type="text" maxlength="32" placeholder="例如，编辑器组">
+                    </label>
                     <div>
                         <div class="build-heading">
                             <label for="build-branch">分支</label>
@@ -61,9 +64,6 @@
                         </div>
                         <select id="build-branch" required disabled><option value="">正在读取分支…</option></select>
                     </div>
-                    <label>Team <span class="build-meta">（选填）</span>
-                        <input id="build-team" type="text" maxlength="32" placeholder="例如，编辑器组">
-                    </label>
                     <div>打包平台
                         <div class="build-platform" role="group" aria-label="打包平台">
                             <button type="button" data-platform="both" aria-pressed="true">双平台</button>
