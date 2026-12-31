@@ -4,13 +4,43 @@ const { spawn } = require('child_process');
 const { globby } = require('globby');
 const archiver = require('archiver');
 const AdmZip = require('adm-zip');
+const { RequestError } = require('./upload');
+
+function readProfile(profile = 'sud') {
+    if (profile !== 'sud' && profile !== 'legacy') {
+        throw new RequestError(400, 'INVALID_OPTIONS', 'profile 只能是 sud 或 legacy。');
+    }
+    return profile;
+}
+
+// 每个请求独立选择整套凭据，不修改进程环境，也不在两套身份之间回退。
+function credentialsFor(profile, notarize) {
+    const prefix = profile === 'sud' ? 'SUD_APPLE_' : 'APPLE_';
+    const identity = process.env[prefix + 'DEVELOPER_ID']?.trim()
+        || (profile === 'legacy' && process.env.CODESIGN_IDENTITY?.trim());
+    const appleId = process.env[prefix + 'ID']?.trim();
+    const appPassword = process.env[prefix + 'PASSWORD']?.trim();
+    const teamId = process.env[prefix + 'TEAM_ID']?.trim();
+    const missing = [];
+    if (!identity) missing.push(prefix + 'DEVELOPER_ID');
+    if (notarize) {
+        if (!appleId) missing.push(prefix + 'ID');
+        if (!appPassword) missing.push(prefix + 'PASSWORD');
+        if (!teamId) missing.push(prefix + 'TEAM_ID');
+    }
+    if (missing.length) {
+        const name = profile === 'sud' ? 'SUD 签名' : '原有签名';
+        throw new RequestError(503, 'SIGN_PROFILE_NOT_CONFIGURED',
+            `${name}配置不完整，请联系管理员配置 ${missing.join('、')}。`);
+    }
+    return { identity, appleId, appPassword, teamId };
+}
 
 /**
  * Executes a command and captures its output through a logger.
  */
 async function runCommand(cmd, args = [], options = {}, logger = console.log) {
     return new Promise((resolve, reject) => {
-        // Mask sensitive arguments in the logs
         // Mask sensitive arguments in the logs
         const loggedArgs = args.map((a, i, arr) => {
             if (i > 0 && ['--password', '--apple-id', '--team-id'].includes(arr[i - 1])) {
@@ -142,12 +172,7 @@ async function findBinaries(targetPath, logger = console.log) {
 /**
  * Sign a list of binaries
  */
-async function signBinaries(binaries, logger = console.log, runtime = {}) {
-    const identity = process.env.APPLE_DEVELOPER_ID || process.env.CODESIGN_IDENTITY;
-    if (!identity) {
-        throw new Error('Signing identity is required. Please set APPLE_DEVELOPER_ID on the server.');
-    }
-
+async function signBinaries(binaries, identity, logger = console.log, runtime = {}) {
     for (const binary of binaries) {
         logger(`[Sign] ${path.basename(binary)}`);
         // Ensure executable permissions
@@ -164,15 +189,8 @@ async function signBinaries(binaries, logger = console.log, runtime = {}) {
 /**
  * Notarize binaries
  */
-async function notarizeBinaries(binaries, baseDir, logger = console.log, runtime = {}) {
-    const appleId = process.env.APPLE_ID;
-    const appPassword = process.env.APPLE_PASSWORD;
-    const teamId = process.env.APPLE_TEAM_ID;
-
-    if (!appleId || !appPassword || !teamId) {
-        throw new Error('Missing environment variables for notarization: APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID');
-    }
-
+async function notarizeBinaries(binaries, baseDir, credentials, logger = console.log, runtime = {}) {
+    const { appleId, appPassword, teamId } = credentials;
     logger(`Starting notarization for ${binaries.length} binaries...`);
     const tempZipPath = path.resolve(baseDir, 'temp-notarize.zip');
     const tempDir = path.resolve(baseDir, 'temp-notarize-files');
@@ -252,11 +270,13 @@ async function verifyBinaries(binaries, logger = console.log, runtime = {}) {
  */
 async function processBinaries(workingDir, options, logger = console.log, runtime = {}) {
     const { sign = true, notarize = true, addExecPermission = true } = options;
+    const profile = readProfile(options.profile);
 
     if (process.platform !== 'darwin') {
         throw new Error('This tool only works on macOS.');
     }
 
+    const credentials = sign || notarize ? credentialsFor(profile, notarize) : null;
     const binaries = await findBinaries(workingDir, logger);
     runtime.signal?.throwIfAborted();
     if (binaries.length === 0) {
@@ -271,12 +291,13 @@ async function processBinaries(workingDir, options, logger = console.log, runtim
         }
     }
 
-    if (sign || notarize) {
-        await signBinaries(binaries, logger, runtime);
+    if (credentials) {
+        logger(profile === 'sud' ? '签名身份：SUD' : '签名身份：原有签名');
+        await signBinaries(binaries, credentials.identity, logger, runtime);
     }
 
     if (notarize) {
-        await notarizeBinaries(binaries, workingDir, logger, runtime);
+        await notarizeBinaries(binaries, workingDir, credentials, logger, runtime);
     }
 
     // Final verification step
@@ -284,6 +305,7 @@ async function processBinaries(workingDir, options, logger = console.log, runtim
 }
 
 module.exports = {
+    readProfile,
     processBinaries,
     createZip,
     unzip: (zipPath, targetDir) => {

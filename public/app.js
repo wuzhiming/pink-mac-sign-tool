@@ -93,6 +93,12 @@ function addLog(message, type = 'normal') {
 startBtn.addEventListener('click', async () => {
     if (!selectedFile) return;
 
+    const options = {
+        profile: document.querySelector('input[name="sign-profile"]:checked').value,
+        sign: signCheckbox.checked,
+        notarize: notarizeCheckbox.checked,
+        addExecPermission: addExecCheckbox.checked
+    };
     startBtn.disabled = true;
     progressSection.classList.remove('hidden');
     addLog('正在上传文件...', 'system');
@@ -115,11 +121,7 @@ startBtn.addEventListener('click', async () => {
         socket.emit('start-processing', {
             sessionId: result.sessionId,
             fileName: result.fileName,
-            options: {
-                sign: signCheckbox.checked,
-                notarize: notarizeCheckbox.checked,
-                addExecPermission: addExecCheckbox.checked
-            }
+            options
         });
 
     } catch (error) {
