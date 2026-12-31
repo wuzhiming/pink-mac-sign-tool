@@ -127,6 +127,11 @@
             </section>
 
             <section class="controls-section">
+                <fieldset class="sign-profile">
+                    <legend>签名身份</legend>
+                    <label><input type="radio" name="sign-profile" value="sud" checked>SUD</label>
+                    <label><input type="radio" name="sign-profile" value="legacy">原有签名</label>
+                </fieldset>
                 <div class="checkbox-group">
                     <label class="checkbox-label">
                         <input type="checkbox" id="sign-checkbox" checked>
@@ -166,7 +171,7 @@
             </section>
             <details class="api-help">
                 <summary>让 AI 直接调用 · 签名接口说明</summary>
-                <p class="section-description">复制说明给能访问此地址的 AI，即可通过 HTTP 上传并获取处理后的 ZIP。说明会同步上方的签名、公证和执行权限选项。</p>
+                <p class="section-description">复制说明给能访问此地址的 AI，即可通过 HTTP 上传并获取处理后的 ZIP。说明会同步上方的签名身份、签名、公证和执行权限选项。</p>
                 <textarea id="sign-ai-instructions" class="api-instructions" aria-label="可复制给 AI 的签名接口说明" readonly spellcheck="false" rows="16"></textarea>
                 <button id="copy-sign-api" type="button" class="secondary-btn">复制给 AI</button>
                 <span id="sign-copy-status" class="copy-status" role="status"></span>

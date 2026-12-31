@@ -10,10 +10,10 @@ const MAX_UPLOAD = 1024 * 1024 * 1024;
 const MAX_EXPANDED = 2 * MAX_UPLOAD;
 
 function readOptions(query) {
-    const options = {};
+    const options = { profile: signing.readProfile(query.profile) };
     const keys = ['sign', 'notarize', 'addExecPermission'];
     for (const key of Object.keys(query)) {
-        if (!keys.includes(key)) throw new RequestError(400, 'INVALID_OPTIONS', `不支持的参数：${key}`);
+        if (key !== 'profile' && !keys.includes(key)) throw new RequestError(400, 'INVALID_OPTIONS', `不支持的参数：${key}`);
     }
     for (const key of keys) {
         const value = query[key] ?? 'true';

@@ -160,6 +160,23 @@ h1 {
     margin-bottom: 2.5rem;
 }
 
+.sign-profile { display: flex; gap: 0.75rem; border: 0; margin-bottom: 1.5rem; }
+.sign-profile legend { margin-bottom: 0.65rem; font-weight: 600; }
+.sign-profile label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    gap: 0.6rem;
+    padding: 0.8rem 0.4rem;
+    border: 1px solid var(--glass-border);
+    border-radius: 0.75rem;
+    background: var(--card-bg);
+    cursor: pointer;
+}
+.sign-profile input { accent-color: #a78bfa; width: 1rem; height: 1rem; }
+.sign-profile label:has(input:checked) { background: #7361cc55; border-color: #a796fd8c; color: white; }
+
 .checkbox-group {
     display: flex;
     flex-direction: column;

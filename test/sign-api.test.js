@@ -53,7 +53,7 @@ test('single upload returns ZIP and passes explicit boolean options to shared pr
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type'), /application\/zip/);
     assert.equal(response.headers.get('cache-control'), 'no-store');
-    assert.deepEqual(lastOptions, { sign: true, notarize: false, addExecPermission: false });
+    assert.deepEqual(lastOptions, { profile: 'sud', sign: true, notarize: false, addExecPermission: false });
     const archive = new AdmZip(Buffer.from(await response.arrayBuffer()));
     assert.equal(archive.readAsText('processed.txt'), 'processor ran');
     assert.equal(archive.readAsText('example.bin'), 'fixture');
@@ -64,13 +64,34 @@ test('ZIP uploads preserve directory structure and omitted options default true'
     zip.addFile('nested/example.bin', Buffer.from('fixture'));
     const response = await post('example.zip', '', zip.toBuffer());
     assert.equal(response.status, 200);
-    assert.deepEqual(lastOptions, { sign: true, notarize: true, addExecPermission: true });
+    assert.deepEqual(lastOptions, { profile: 'sud', sign: true, notarize: true, addExecPermission: true });
     const archive = new AdmZip(Buffer.from(await response.arrayBuffer()));
     assert.equal(archive.readAsText('nested/example.bin'), 'fixture');
     await cleaned();
 });
+test('explicit signing profiles reach the shared processor', async () => {
+    for (const profile of ['legacy', 'sud']) {
+        const response = await post('example.bin', '?profile=' + profile);
+        assert.equal(response.status, 200);
+        assert.equal(lastOptions.profile, profile);
+        await response.arrayBuffer();
+        await cleaned();
+    }
+});
+test('missing default profile returns a configuration error without exposing credentials', { skip: process.platform !== 'darwin' }, async () => {
+    const original = process.env.SUD_APPLE_DEVELOPER_ID;
+    try {
+        delete process.env.SUD_APPLE_DEVELOPER_ID;
+        const response = await post('sample.txt', '?notarize=false', 'fixture', '/real/sign');
+        await errorIs(response, 503, 'SIGN_PROFILE_NOT_CONFIGURED');
+        await cleaned();
+    } finally {
+        if (original !== undefined) process.env.SUD_APPLE_DEVELOPER_ID = original;
+    }
+});
 test('invalid options, wrong file counts and invalid ZIP are rejected', async () => {
-    for (const query of ['?sign=0', '?sign=false&notarize=true', '?unknown=true', '?sign=true&sign=false']) {
+    for (const query of ['?sign=0', '?sign=false&notarize=true', '?unknown=true', '?sign=true&sign=false',
+        '?profile=', '?profile=other', '?profile=sud&profile=legacy', '?profile[]=sud']) {
         await errorIs(await post('a.bin', query), 400, 'INVALID_OPTIONS');
     }
     const body = new FormData();
