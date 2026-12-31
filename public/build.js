@@ -25,6 +25,23 @@
     let posting = false, loading = false, requestKey = '', submitted = false;
     let submittedId = sessionStorage.getItem('pink-build') || '';
 
+    const teamInput = el('team');
+    const teamKey = 'pink-build-team';
+    try {
+        teamInput.value = (localStorage.getItem(teamKey) || '').slice(0, teamInput.maxLength);
+    } catch {
+        // 浏览器限制本地存储时仍可手动填写。
+    }
+    teamInput.addEventListener('input', () => {
+        const team = teamInput.value.trim();
+        try {
+            if (team) localStorage.setItem(teamKey, team);
+            else localStorage.removeItem(teamKey);
+        } catch {
+            // 保存失败不影响表单和打包请求。
+        }
+    });
+
     function node(tag, text, className) {
         const item = document.createElement(tag);
         if (text) item.textContent = text;
@@ -46,7 +63,7 @@
     }
 
     function options() {
-        const team = el('team').value.trim();
+        const team = teamInput.value.trim();
         return { branch: el('branch').value, platform, notarize: el('notarize').checked, ...(team && { team }) };
     }
 
