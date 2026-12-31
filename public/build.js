@@ -109,7 +109,9 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
 
     function title(task) {
         const row = node('div', '', 'build-label');
-        row.append(node('strong', task.branch), node('span', [task.team, task.sha.slice(0, 7),
+        row.append(node('strong', task.branch));
+        if (task.version) row.append(node('span', 'v' + task.version, 'build-state'));
+        row.append(node('span', [task.team, task.sha.slice(0, 7),
             task.notarize ? '公证' : ''].filter(Boolean).join(' · '), 'build-meta'));
         if (task.runId) {
             const link = node('a', task.number ? '#' + task.number : 'Actions', 'build-action');

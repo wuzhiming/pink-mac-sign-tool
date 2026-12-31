@@ -159,6 +159,23 @@ test('最近七天每页 10 组，按完成时间排序，单平台失败保留�
     assert.equal(github.logs.length, 23);
 });
 
+test('历史和详情从已有安装包链接读取版本，不重新下载日志', async t => {
+    const { service, github, get } = await setup(t);
+    const task = { id: 'cached', status: 'success', completedAt: new Date().toISOString(),
+        jobs: { macos: { status: 'success', downloads: {} } } };
+    service.save(task);
+    assert.equal((await get('/cached')).version, null);
+    task.jobs.macos.downloads.dmg = 'https://download.cocos.org/pink/PinK-darwin-arm64-261230205517-123-0.0.2.6.dmg';
+    service.save(task);
+    assert.equal((await get('')).history[0].version, '0.0.2.6');
+    delete task.jobs.macos;
+    task.jobs.windows = { status: 'success', downloads: {} };
+    task.jobs.windows.downloads.exe = 'https://download.cocos.org/pink/PinK-win32-x64-261230204008-123-1.2.3-beta.1.exe';
+    service.save(task);
+    assert.equal((await get('/cached')).version, '1.2.3-beta.1');
+    assert.deepEqual(github.logs, []);
+});
+
 test('SQLite 重启恢复进行中和排队任务，未知派发结果不自动重发', async t => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'pink-queue-'));
     t.after(() => rmSync(folder, { recursive: true, force: true }));

@@ -23,6 +23,17 @@ function options(body) {
     return { branch, platform, notarize, team: team.trim() };
 }
 
+// 从已缓存的安装包名读取实际版本，旧记录也无需重新拉取日志。
+function withVersion(task) {
+    for (const job of Object.values(task.jobs)) {
+        for (const url of Object.values(job.downloads)) {
+            const match = url.match(/-v?(\d+(?:\.\d+){2,3}(?:-[\w.-]+)?)\.(?:zip|exe|dmg)$/i);
+            if (match) return { ...task, version: match[1] };
+        }
+    }
+    return { ...task, version: null };
+}
+
 // 单进程负责整个队列。每次状态变化立即落盘，浏览器断开不影响任务。
 class BuildService {
     constructor(filename, github = createGitHub()) {
@@ -99,7 +110,7 @@ class BuildService {
         const task = this.tasks.get(id);
         if (!task) fail(404, 'NOT_FOUND', '找不到打包任务。');
         this.lastVisit = Date.now();
-        return { ...task, position: this.waiting().indexOf(task) + 1 };
+        return { ...withVersion(task), position: this.waiting().indexOf(task) + 1 };
     }
 
     list(page) {
@@ -112,7 +123,7 @@ class BuildService {
         page = Math.min(page, pages);
         return {
             running: this.running(), queue: this.waiting(), limit: LIMIT,
-            history: history.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+            history: history.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(withVersion),
             page, pages, total: history.length, pageSize: PAGE_SIZE,
             lastSync: this.lastSync, error: this.error,
             latestFailure: recent.find(t => ['failed', 'unknown'].includes(t.status)) || null
