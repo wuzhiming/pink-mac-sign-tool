@@ -383,3 +383,78 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
     .glass-panel { padding: 1.5rem; border-radius: 1.25rem; }
     .tool-tab { padding: 0.8rem 0.5rem; font-size: 0.9rem; }
 }
+
+/* PinK 自助打包 */
+#build-panel { overflow-wrap: anywhere; }
+#build-panel [hidden] { display: none; }
+.build-heading, .build-label, .build-line, .build-record, .build-check, #build-pages {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+}
+.build-heading, .build-record { justify-content: space-between; }
+.build-heading h2 { margin: 0; }
+.build-meta, .build-action, .build-state { font-size: 0.87rem; line-height: 1.6; color: #a8b7cb; }
+.build-action, .build-state, .build-activity summary { color: #c4b5fd; }
+.build-action, .build-platform button { background: none; border: 0; cursor: pointer; }
+.build-action:hover { text-decoration: underline; }
+.build-activity {
+    margin: 1.25rem 0 1.5rem;
+    padding: 1rem 1.25rem;
+    background: #0d162b73;
+    border: 1px solid var(--glass-border);
+    border-radius: 1rem;
+}
+.build-activity summary { cursor: pointer; font-size: 0.9rem; }
+.build-activity ol { padding-left: 1.5rem; font-size: 0.9rem; line-height: 1.8; }
+.build-activity details, .build-current + .build-current { margin-top: 0.8rem; padding-top: 0.8rem; border-top: 1px solid var(--glass-border); }
+.build-fields, .build-clocks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
+.build-clocks { margin-top: 0.9rem; }
+.build-fields { margin-bottom: 1.5rem; align-items: end; font-size: 0.93rem; }
+.build-fields select, .build-fields input[type=text], .build-platform {
+    width: 100%;
+    margin-top: 0.45rem;
+    background: #10192eb3;
+    border: 1px solid #ffffff26;
+    padding: 0.72rem;
+    border-radius: 0.75rem;
+    font: inherit;
+    color: var(--text-color);
+    height: 3rem;
+}
+.build-fields input::placeholder { color: #92a1bb; }
+.build-fields select { cursor: pointer; }
+.build-fields select option { background: var(--bg-color); }
+.build-platform { display: flex; padding: 4px; }
+.build-platform button { flex: 1; color: #bbc8dd; font: inherit; border: 1px solid transparent; border-radius: 0.5rem; }
+.build-platform button[aria-pressed=true] { background: #7361cc55; border-color: #a796fd8c; color: white; font-weight: 600; }
+.build-check { min-height: 3rem; cursor: pointer; }
+.build-check input { width: 21px; height: 21px; accent-color: #8b5cf6; }
+#build-feedback { color: #86efac; margin-top: 1rem; }
+#build-panel .build-error { color: #fca5a5; font-size: 0.93rem; line-height: 1.6; }
+#build-validation, #build-sync { margin-bottom: 1rem; }
+.build-history { border-top: 1px solid var(--glass-border); margin-top: 1.75rem; padding-top: 1.5rem; }
+.build-record, #build-history > p { padding-top: 1.1rem; }
+.build-record > div { min-width: 0; }
+.build-record + .build-record { margin-top: 1.1rem; border-top: 1px solid var(--glass-border); }
+.build-line { font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.build-line > :first-child { margin-right: auto; }
+.build-line + .build-line { margin-top: 0.5rem; }
+.build-clocks .build-line { margin-top: 0; }
+.build-files { width: min(100%, 320px); }
+.build-line .download-btn { font-size: 0.83rem; padding: 0.45rem 0.7rem; border-radius: 0.5rem; background: #22c55e21; color: #90efb8; border: 1px solid #22c55e56; }
+.build-line .download-btn:hover { background: #22c55e40; }
+#build-pages { justify-content: center; margin-top: 1.5rem; font-size: 0.9rem; }
+#build-pages button { padding: 0.5rem 0.9rem; }
+#build-panel button:disabled { opacity: 0.45; cursor: not-allowed; }
+@media (max-width: 720px) {
+    .build-clocks, .build-fields { grid-template-columns: 1fr; gap: 0.9rem; }
+    .build-fields input[type=text], .build-fields select { font-size: 1rem; }
+    .build-check { min-height: 2rem; }
+    .tool-tabs { gap: 0.45rem; }
+    .tool-tab { display: grid; place-items: center; }
+    .build-activity { padding: 0.9rem; }
+    .build-line { gap: 0.45rem; }
+    .build-files { width: 100%; }
+}

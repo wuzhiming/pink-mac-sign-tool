@@ -7,6 +7,8 @@ const fs = require('fs-extra');
 const { v4: uuidv4 } = require('uuid');
 const { processBinaries, createZip, unzip } = require('./sign-logic');
 require('dotenv').config();
+const { BuildService } = require('./build-service');
+const { createBuildRouter } = require('./build-api');
 const { createLogRouter } = require('./log-api');
 const { createSignRouter } = require('./sign-api');
 
@@ -22,9 +24,11 @@ const OUTPUT_DIR = path.join(__dirname, 'output');
 fs.ensureDirSync(UPLOADS_DIR);
 fs.ensureDirSync(OUTPUT_DIR);
 
-app.get('/', (req, res) => res.redirect('/sign'));
-app.get(['/sign', '/logs'], (req, res) => res.sendFile(path.join(__dirname, 'public/index.html')));
+app.get('/', (req, res) => res.redirect('/build'));
+app.get(['/build', '/sign', '/logs'], (req, res) => res.sendFile(path.join(__dirname, 'public/index.html')));
 app.use(express.static(path.join(__dirname, 'public')));
+const buildService = new BuildService(process.env.PINK_BUILD_DB || path.join(__dirname, 'builds.sqlite'));
+app.use('/api/builds', createBuildRouter(buildService));
 app.use('/api/logs', createLogRouter());
 app.use('/api/sign', createSignRouter());
 app.use('/download', express.static(OUTPUT_DIR));
@@ -111,5 +115,6 @@ app.post('/upload', upload.single('file'), (req, res) => {
 });
 
 server.listen(PORT, () => {
+    buildService.start();
     console.log(`Server running at http://localhost:${PORT}`);
 });

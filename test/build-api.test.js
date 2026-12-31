@@ -1,0 +1,198 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { mkdtempSync, rmSync } = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const express = require('express');
+const { BuildService } = require('../build-service');
+const { createBuildRouter } = require('../build-api');
+const { createGitHub, downloads, summarizeJobs } = require('../build-github');
+
+const sha = 'a'.repeat(40);
+function run(id, status = 'completed') {
+    const time = new Date(Date.now() - id * 1000).toISOString();
+    return { id, status, head_branch: 'main', head_sha: sha, run_number: id, run_attempt: 1,
+        created_at: time, updated_at: time, conclusion: status === 'completed' ? 'success' : null };
+}
+
+function mock() {
+    return {
+        sent: [], runsData: [], logs: [], reads: 0,
+        async branches() { this.reads++; return [{ name: 'main', sha }]; },
+        async head() { return sha; },
+        async dispatch(task) {
+            this.sent.push(task);
+            const id = this.sent.length;
+            this.runsData.push(run(id, 'in_progress'));
+            return id;
+        },
+        async runs() { return [...this.runsData]; },
+        async jobs(id) {
+            return { windows: { jobId: id * 2, status: 'success', downloads: {} },
+                macos: { jobId: id * 2 + 1, status: 'success', downloads: {} } };
+        },
+        async links(id) { this.logs.push(id); return { zip: 'https://download.cocos.org/pink/PinK-' + id + '.zip' }; }
+    };
+}
+
+async function setup(t, github = mock()) {
+    const service = new BuildService(':memory:', github);
+    const app = express();
+    app.use('/api/builds', createBuildRouter(service));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    const base = 'http://127.0.0.1:' + server.address().port + '/api/builds';
+    t.after(async () => {
+        await new Promise(resolve => server.close(resolve));
+        await service.close();
+    });
+    const post = (args, key, headers) => fetch(base, { method: 'POST', body: JSON.stringify(args),
+        headers: { 'Content-Type': 'application/json', ...(key && { 'Idempotency-Key': key }), ...headers } });
+    const get = async query => (await fetch(base + query)).json();
+    return { service, github, post, get };
+}
+
+test('gh 分页读取分支，按文件筛选，触发时显式关闭公证且不传 Team', async () => {
+    const calls = [];
+    const api = createGitHub(async args => {
+        calls.push(args);
+        if (args[0].includes('/branches')) return JSON.stringify([[{ name: 'old', commit: { sha } }],
+            [{ name: 'feat/test', commit: { sha } }, { name: 'main', commit: { sha } }]]);
+        if (args[0] === 'graphql') return JSON.stringify({ data: { repository: { b0: null, b1: { oid: sha }, b2: { oid: sha } } } });
+        return '{"workflow_run_id":12345678901}';
+    });
+    assert.deepEqual((await api.branches()).map(b => b.name), ['main', 'feat/test']);
+    assert.match(calls[1].at(-1), /\.github\/workflows\/pink-release-ext\.yml/);
+    assert.equal(await api.dispatch({ branch: 'feat/test', platform: 'both', notarize: false, team: 'QA' }), 12345678901);
+    assert.ok(calls[2].includes('ref=feat/test'));
+    assert.ok(calls[2].includes('inputs[notarize]=false'));
+    assert.ok(calls[2].includes('inputs[platform]=both'));
+    assert.doesNotMatch(calls[2].join(' '), /team|QA/i);
+});
+
+test('只提取对应平台的 CDN 安装包，忽略元数据和其他地址', () => {
+    const base = 'https://download.cocos.org/pink/PinK-darwin-arm64-1-2-3';
+    const log = [base + '.dmg', base + '.zip', base + '.zip.json', base + '.dmg.zip',
+        base.replace('cocos.org', 'example.com') + '.zip', base.replace('darwin', 'win32') + '.zip'].join('\r\n');
+    assert.deepEqual(downloads(log, 'macos'), { dmg: base + '.dmg', zip: base + '.zip' });
+    const jobs = summarizeJobs([
+        { name: 'release / build-macos / pin-cli / resolve', conclusion: 'success' },
+        { name: 'release / build-macos / build-macos', status: 'in_progress', started_at: 'start', id: 3 },
+        { name: 'release / build-windows / pin-cli / resolve', conclusion: 'failure' },
+        { name: 'release / build-windows / build-windows', conclusion: 'skipped' }
+    ]);
+    assert.equal(jobs.macos.startedAt, 'start');
+    assert.equal(jobs.macos.jobId, 3);
+    assert.equal(jobs.windows.status, 'failure');
+});
+
+test('HTTP 默认值、分支校验、跨站限制、幂等重试和 Team', async t => {
+    const { service, github, post, get } = await setup(t);
+    assert.deepEqual((await get('/branches')).branches, [{ name: 'main', sha }]);
+    for (const args of [{ branch: 'old' }, { platform: 'linux' }, { platform: 'windows', notarize: true },
+        { team: 't'.repeat(33) }, { notarize: 'false' }, { ref: 'main' }]) {
+        assert.equal((await post(args)).status, 400);
+    }
+    assert.equal((await post({}, null, { origin: 'https://example.org' })).status, 403);
+    assert.equal((await post({}, null, { 'Content-Type': 'text/plain' })).status, 415);
+    assert.equal(github.sent.length, 0);
+    const responses = await Promise.all([post({}, 'key'), post({}, 'key')]);
+    const [a, b] = await Promise.all(responses.map(r => { assert.equal(r.status, 202); return r.json(); }));
+    assert.equal(a.id, b.id);
+    await service.syncing;
+    assert.equal(github.sent.length, 1);
+    assert.equal(github.sent[0].platform, 'both');
+    assert.equal(github.sent[0].notarize, false);
+    assert.equal((await get('/' + a.id)).runId, 1);
+    assert.equal((await post({ team: 'QA' }, 'key')).status, 409);
+    const next = await (await post({ team: ' QA ', platform: 'macos', notarize: true })).json();
+    assert.equal(next.position, 1);
+    assert.equal(next.team, 'QA');
+    assert.equal(github.reads, 1);
+});
+
+test('已有外部构建时等待，10 个排队后拒收第 11 个，按入队顺序派发', async t => {
+    const { service, github, post, get } = await setup(t);
+    github.runsData = [run(100, 'in_progress')];
+    const responses = await Promise.all(Array.from({ length: 11 }, (_, i) => post({ team: String(i) })));
+    assert.equal(responses.filter(r => r.status === 202).length, 10);
+    const rejected = responses.find(r => r.status === 429);
+    assert.equal((await rejected.json()).error.code, 'QUEUE_FULL');
+    const { queue } = await get('');
+    assert.equal(queue.length, 10);
+    assert.equal(github.sent.length, 0);
+    github.runsData = [run(100)];
+    await service.requestSync(true);
+    assert.equal(github.sent[0].id, queue[0].id);
+    github.runsData = [run(1)];
+    await service.requestSync(true);
+    assert.equal(github.sent[1].id, queue[1].id);
+    assert.equal((await get('/' + queue[0].id)).status, 'success');
+});
+
+test('最近七天每页 10 组，按完成时间排序，单平台失败保留另一平台，日志按 Job 缓存', async t => {
+    const { service, github, get } = await setup(t);
+    github.runsData = Array.from({ length: 11 }, (_, i) => run(i + 1)).reverse();
+    github.runsData.push({ ...run(12), updated_at: '2020-01-01T00:00:00Z' });
+    const jobs = github.jobs;
+    github.jobs = async id => {
+        const pair = await jobs(id);
+        if (id === 1) pair.windows.status = 'failure';
+        return pair;
+    };
+    await service.requestSync(true);
+    while (service.fetching.size) await Promise.all(service.fetching.values());
+    const first = await get('?days=7&page=1');
+    assert.equal(first.history.length, 10);
+    assert.equal(first.total, 11);
+    assert.equal(first.history[0].runId, 1);
+    assert.equal(first.history[0].jobs.windows.status, 'failure');
+    assert.ok(first.history[0].jobs.macos.downloads.zip);
+    assert.equal(first.pages, 2);
+    assert.deepEqual((await get('?page=2')).history.map(h => h.runId), [11]);
+    assert.equal((await get('?page=0')).error.code, 'INVALID_PAGE');
+    await service.requestSync(true);
+    assert.equal(github.logs.length, 21);
+    github.runsData = [{ ...run(1), run_attempt: 2 }];
+    github.jobs = () => jobs(50);
+    await service.requestSync(true);
+    assert.equal(github.logs.length, 23);
+});
+
+test('SQLite 重启恢复进行中和排队任务，未知派发结果不自动重发', async t => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'pink-queue-'));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    const file = path.join(folder, 'builds.sqlite');
+    const github = mock();
+    const first = new BuildService(file, github);
+    const task = await first.submit({}, 'key');
+    await first.syncing;
+    const queued = await first.submit({ team: 'test' });
+    await first.close();
+    const next = new BuildService(file, github);
+    await next.requestSync(true);
+    assert.equal(next.get(task.id).runId, 1);
+    assert.equal(next.get(queued.id).position, 1);
+    assert.equal(github.sent.length, 1);
+    github.runsData = [run(1)];
+    github.dispatch = async () => { throw new Error('timeout'); };
+    await next.requestSync(true);
+    assert.equal(next.get(queued.id).status, 'unknown');
+    await next.requestSync(true);
+    assert.equal(next.waiting().length, 0);
+    await next.close();
+});
+
+test('分支更新或同步失败时不提交错误的版本', async t => {
+    const { service, github } = await setup(t);
+    github.head = async () => 'new-head';
+    const task = await service.submit({});
+    await service.syncing;
+    assert.equal(service.get(task.id).status, 'failed');
+    github.runs = async () => { throw new Error('offline'); };
+    await service.submit({});
+    await service.syncing;
+    assert.ok(service.error);
+    assert.equal(service.waiting().length, 1);
+    assert.equal(github.sent.length, 0);
+});
