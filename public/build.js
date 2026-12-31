@@ -210,7 +210,7 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
         row.append(node('strong', task.branch));
         if (task.version) row.append(node('span', 'v' + task.version, 'build-state'));
         row.append(node('span', [task.team, task.sha.slice(0, 7),
-            task.notarize ? '公证' : ''].filter(Boolean).join(' · '), 'build-meta'));
+            task.notarize && !task.jobs.macos?.unnotarized ? '公证' : ''].filter(Boolean).join(' · '), 'build-meta'));
         if (task.status === 'queued') row.append(node('span', platforms[task.platform], 'build-meta'));
         if (task.canCancel || task.status === 'queued') row.append(cancelButton(task));
         if (task.status === 'cancelling') row.append(node('span', '取消中…', 'build-state'));
@@ -236,7 +236,9 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
             const job = task.jobs[p];
             if (!job && (history || (task.platform && !['both', p].includes(task.platform)))) continue;
             const row = node('div', '', 'build-line');
-            row.append(node('span', platforms[p]));
+            const label = node('span', platforms[p]);
+            if (p === 'macos' && job?.unnotarized) label.append(node('small', '未公证', 'build-unnotarized'));
+            row.append(label);
             if (job?.startedAt && (job.completedAt || job.status === 'in_progress')) {
                 const clock = node('time', duration(job.startedAt, job.completedAt), 'build-meta');
                 if (!job.completedAt) clock.dataset.start = job.startedAt;

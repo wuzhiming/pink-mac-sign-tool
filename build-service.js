@@ -31,13 +31,17 @@ function options(body) {
 
 // 从已缓存的安装包名读取实际版本，旧记录也无需重新拉取日志。
 function withVersion(task) {
-    for (const job of Object.values(task.jobs)) {
+    let version;
+    const jobs = { ...task.jobs };
+    for (const [platform, job] of Object.entries(jobs)) {
         for (const url of Object.values(job.downloads)) {
-            const match = url.match(/-v?(\d+(?:\.\d+){2,3}(?:-[\w.-]+)?)\.(?:zip|exe|dmg)$/i);
-            if (match) return { ...task, version: match[1] };
+            // 未公证是 macOS 产物的属性。只在解析时去掉后缀，下载地址保持原样。
+            const filename = platform === 'macos' ? url.replace(/-unnotarized(?=\.(?:zip|dmg)$)/i, '') : url;
+            if (filename !== url) jobs.macos = { ...job, unnotarized: true };
+            version ??= filename.match(/-v?(\d+(?:\.\d+){2,3}(?:-[\w.-]+)?)\.(?:zip|exe|dmg)$/i)?.[1];
         }
     }
-    return { ...task, version: task.version ?? null };
+    return { ...task, jobs, version: version ?? task.version ?? null };
 }
 
 // 单进程负责整个队列。每次状态变化立即落盘，浏览器断开不影响任务。
