@@ -58,10 +58,18 @@ test('gh 分页读取分支，按文件筛选，触发时显式关闭公证且�
         calls.push(args);
         if (args[0].includes('/branches')) return JSON.stringify([[{ name: 'old', commit: { sha } }],
             [{ name: 'feat/test', commit: { sha } }, { name: 'main', commit: { sha } }]]);
-        if (args[0] === 'graphql') return JSON.stringify({ data: { repository: { b0: null, b1: { oid: sha }, b2: { oid: sha } } } });
+        if (args[0] === 'graphql') return JSON.stringify({ data: { repository: {
+            b0: null, p0: { text: '{"pinkVersion":"0.0.1.0"}' },
+            b1: { oid: sha }, p1: { text: 'invalid' },
+            b2: { oid: sha }, p2: { text: '{"pinkVersion":"0.0.2.6","version":"1.145.3"}' }
+        } } });
         return '{"workflow_run_id":12345678901}';
     });
-    assert.deepEqual((await api.branches()).map(b => b.name), ['main', 'feat/test']);
+    assert.deepEqual(await api.branches(), [
+        { name: 'main', sha, version: '0.0.2.6' },
+        { name: 'feat/test', sha, version: null }
+    ]);
+    assert.ok(calls[1].at(-1).includes(sha + ':product.json'));
     assert.match(calls[1].at(-1), /\.github\/workflows\/pink-release-ext\.yml/);
     assert.equal(await api.dispatch({ branch: 'feat/test', platform: 'both', notarize: false, team: 'QA' }), 12345678901);
     assert.ok(calls[2].includes('ref=feat/test'));

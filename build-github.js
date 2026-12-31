@@ -45,6 +45,16 @@ function summarizeJobs(jobs) {
     return result;
 }
 
+function branchVersion(text) {
+    try {
+        const version = JSON.parse(text).pinkVersion;
+        return typeof version === 'string' ? version.trim() || null : null;
+    } catch {
+        // 旧分支可能缺少 product.json，仍按工作流是否存在决定能否选择。
+        return null;
+    }
+}
+
 function createGitHub(call = gh) {
     async function json(path, ...args) {
         return JSON.parse(await call([path, ...args]));
@@ -61,11 +71,14 @@ function createGitHub(call = gh) {
             for (let i = 0; i < refs.length; i += 50) {
                 const batch = refs.slice(i, i + 50);
                 const fields = batch.map(({ commit }, index) =>
-                    `b${index}:object(expression:"${commit.sha}:.github/workflows/${WORKFLOW}"){... on Blob{oid}}`);
+                    `b${index}:object(expression:"${commit.sha}:.github/workflows/${WORKFLOW}"){... on Blob{oid}}
+                     p${index}:object(expression:"${commit.sha}:product.json"){... on Blob{text}}`);
                 const query = `query{repository(owner:"SUD-GLOBAL",name:"PinK"){${fields.join(' ')}}}`;
                 const { data } = await json('graphql', '-f', 'query=' + query);
                 batch.forEach(({ name, commit }, index) => {
-                    if (data.repository['b' + index]?.oid) eligible.push({ name, sha: commit.sha });
+                    if (!data.repository['b' + index]?.oid) return;
+                    const version = branchVersion(data.repository['p' + index]?.text);
+                    eligible.push({ name, sha: commit.sha, version });
                 });
             }
             return eligible.sort((a, b) => a.name === 'main' ? -1 : b.name === 'main' ? 1 : a.name.localeCompare(b.name));
