@@ -78,6 +78,7 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
         el('copied').textContent = '';
         const windows = platform === 'windows';
         el('notarize').disabled = windows;
+        el('notary-time').hidden = windows;
         if (windows) el('notarize').checked = false;
         el('note').textContent = windows ? '仅 macOS 可用' : el('notarize').checked ? '仅处理 macOS 安装包' : '关闭时仍保留签名';
         updateForm();
