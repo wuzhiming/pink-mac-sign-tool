@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>如何打开未公证的 PinK 安装包 · PinK 开发工具</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            color: #e2e8f0;
+            background: radial-gradient(ellipse at top left, #242953, transparent 55%), #0f172a;
+            font: 16px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+        }
+        main { width: min(920px, 100%); margin: auto; padding: 44px 28px; }
+        h1, h2, p, ol, figure { margin: 0; }
+        header { margin-bottom: 24px; }
+        header p { color: #c4b5fd; font-weight: 600; font-size: 14px; }
+        h1 { font-size: clamp(26px, 4vw, 38px); line-height: 1.3; margin: 7px 0 16px; }
+        .notice { color: #fcdca7; border-left: 3px solid #fbbe69; padding-left: 14px; font-size: 15px; }
+        ol { padding: 0 28px; background: #ffffff09; border: 1px solid #ffffff1f; border-radius: 24px; }
+        li {
+            display: grid;
+            grid-template-columns: 34px 1fr minmax(310px, 44%);
+            gap: 16px;
+            align-items: center;
+            padding: 26px 0;
+            break-inside: avoid;
+        }
+        li + li { border-top: 1px solid #ffffff1f; }
+        .number {
+            align-self: start;
+            text-align: center;
+            line-height: 34px;
+            font-weight: 700;
+            background: linear-gradient(135deg, #6366f1, #a855f7);
+            border-radius: 50%;
+            color: white;
+        }
+        .step { align-self: start; padding-right: 12px; }
+        h2 { font-size: 20px; line-height: 1.6; margin-bottom: 7px; }
+        .step p, aside p, footer { color: #b9c7dd; font-size: 15px; }
+        .step p + p { margin-top: 6px; }
+        strong { color: #e9ddff; white-space: nowrap; }
+        figure {
+            color: #20232a;
+            font-size: 14px;
+            line-height: 1.45;
+            background: #f1f2f6;
+            border-radius: 16px;
+            padding: 18px;
+            box-shadow: 0 8px 16px #0002;
+            pointer-events: none;
+        }
+        .prompt { display: flex; align-items: center; gap: 10px; font-size: 16px; margin-bottom: 8px; }
+        .prompt svg { flex: none; width: 28px; height: 28px; }
+        .actions { display: flex; gap: 14px; margin-top: 16px; }
+        .actions span, .setting .target { padding: 6px 10px; text-align: center; border-radius: 8px; background: #dfe1e7; }
+        .actions span { flex: 1; font-weight: 500; }
+        .actions .blue, .selected { background: #086ad5; color: white; }
+        .target { outline: 3px solid #db4526; outline-offset: 3px; }
+        .settings { padding: 0; }
+        .bar { display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid #d8dae2; gap: 7px; }
+        .bar i { width: 10px; height: 10px; background: #ff605c; border-radius: 50%; }
+        .bar i:nth-child(2) { background: #ffbd44; }
+        .bar i:nth-child(3) { background: #00ca4e; margin-right: 8px; }
+        .pane { display: grid; grid-template-columns: 37% 1fr; align-items: start; padding: 14px 10px; gap: 10px; font-size: 13px; }
+        .selected { padding: 6px 4px; border-radius: 6px; text-align: center; }
+        .setting { background: white; padding: 10px 12px 14px; border-radius: 9px; }
+        .setting p { padding: 5px 0 12px; }
+        .setting .target { display: inline-block; background: #e9ebf0; padding: 4px 10px; }
+        aside { margin: 24px 0 18px; break-inside: avoid; }
+        aside h2 { font-size: 17px; }
+        kbd { border: 1px solid #94a3b866; border-radius: 5px; padding: 1px 6px; font: inherit; white-space: nowrap; }
+        footer { font-size: 13px; }
+        a { color: #c4b5fd; text-underline-offset: 3px; }
+        @media (max-width: 760px) {
+            main { padding: 26px 16px; }
+            ol { padding: 0 16px; }
+            li { grid-template-columns: 32px 1fr; gap: 12px; padding: 22px 0; }
+            .number { line-height: 32px; }
+            .step { padding-right: 0; }
+            h2 { font-size: 18px; }
+            figure { grid-column: 1 / -1; width: min(100%, 380px); justify-self: center; }
+            .actions span { padding-inline: 2px; }
+        }
+        @media print {
+            body, .step p, aside p, footer, header p, strong, .notice, a { color: #222; background: white; }
+            main { padding: 0; }
+            ol { padding: 0; border: 0; }
+            li { padding: 14px 0; }
+            figure, .number { print-color-adjust: exact; }
+        }
+    </style>
+</head>
+<body>
+<main>
+    <header>
+        <p>PinK 开发工具 · macOS 安装图解</p>
+        <h1>如何打开未公证的 PinK 安装包</h1>
+        <div class="notice">仅在确认安装包来自可信的内部打包服务、文件未被篡改时继续。如果系统提示“将损坏你的电脑”或“已损坏”，请停止操作，联系打包同事核查。</div>
+    </header>
+    <ol>
+        <li>
+            <span class="number" aria-hidden="true">1</span>
+            <div class="step">
+                <h2>先尝试打开 PinK</h2>
+                <p>打开 DMG 或解压 ZIP，把 PinK 拖到“应用程序”文件夹，再双击 PinK。</p>
+                <p>看到“Apple 无法验证”的提示时，点<strong>“完成”</strong>。如果 PinK 已经正常启动，就不用继续了。</p>
+            </div>
+            <figure role="img" aria-label="拦截弹窗示意图。选择左下方的“完成”，不要点“移到废纸篓”。">
+                <div class="prompt">
+                    <svg viewBox="0 0 32 32" aria-hidden="true">
+                        <path d="M13.5 5a2.9 2.9 0 0 1 5 0l12 21a2.7 2.7 0 0 1-2.5 4H4a2.7 2.7 0 0 1-2.5-4Z" fill="#ffbf27" stroke="#dc9310"/>
+                        <path d="M16 12v8m0 5v-.4" stroke="#392701" stroke-width="3" stroke-linecap="round"/>
+                    </svg>
+                    <b>未打开“PinK”</b>
+                </div>
+                <p>Apple 无法验证“PinK”是否包含恶意软件。</p>
+                <div class="actions"><span class="target">完成</span><span class="blue">移到废纸篓</span></div>
+            </figure>
+        </li>
+        <li>
+            <span class="number" aria-hidden="true">2</span>
+            <div class="step">
+                <h2>在系统设置里找到 PinK</h2>
+                <p>点击屏幕左上角的苹果菜单，打开<strong>“系统设置”</strong>，选择<strong>“隐私与安全性”</strong>，向下滚动到“安全性”。</p>
+                <p>找到提到 PinK 的提示，点<strong>“仍要打开”</strong>。部分系统版本会显示“打开”。</p>
+            </div>
+            <figure class="settings" role="img" aria-label="系统设置示意图。左侧选隐私与安全性，右侧在安全性下找到 PinK 并点仍要打开。">
+                <div class="bar"><i></i><i></i><i></i><b>系统设置</b></div>
+                <div class="pane">
+                    <span class="selected">隐私与安全性</span>
+                    <div class="setting">
+                        <b>安全性</b>
+                        <p>已阻止打开“PinK”</p>
+                        <b class="target">仍要打开</b>
+                    </div>
+                </div>
+            </figure>
+        </li>
+        <li>
+            <span class="number" aria-hidden="true">3</span>
+            <div class="step">
+                <h2>确认打开 PinK</h2>
+                <p>确认弹窗中的应用名称是 PinK，再点<strong>“打开”</strong>或<strong>“仍要打开”</strong>。如果系统要求验证身份，请按提示操作。</p>
+                <p>下次通常可以直接双击打开 PinK。</p>
+            </div>
+            <figure role="img" aria-label="最终确认弹窗示意图。核对应用名称是 PinK，选择打开。">
+                <div class="prompt">
+                    <svg viewBox="0 0 32 32" fill="none" stroke="#246ebd" stroke-width="2.6" aria-hidden="true">
+                        <rect x="5" y="13" width="22" height="16" rx="4" fill="#cfe5ff"/>
+                        <path d="M9 13V9a7 7 0 0 1 14 0v4M16 19v5" stroke-linecap="round"/>
+                    </svg>
+                    <b>确定要打开“PinK”吗？</b>
+                </div>
+                <div class="actions"><span>取消</span><span class="blue target">打开</span></div>
+            </figure>
+        </li>
+    </ol>
+    <aside>
+        <h2>找不到“仍要打开”？</h2>
+        <p>这个按钮通常只在尝试打开应用后的一小时内出现。可以再次双击 PinK，然后回到“隐私与安全性”查看。公司管理的 Mac 可能限制此操作，请联系 IT，或请打包同事提供已公证的安装包。</p>
+    </aside>
+    <aside>
+        <h2>旧版 macOS 可以右键打开吗？</h2>
+        <p>在 macOS 14 及更早版本的“访达”中，可以按住 <kbd>⌃ Control</kbd> 单击 PinK（或右键点按），从菜单选择“打开”，再在弹窗中确认。<a href="https://developer.apple.com/news/?id=saqachfa">从 macOS 15 开始</a>，请使用上面的系统设置步骤。</p>
+    </aside>
+    <footer>上图为操作示意，实际界面可能随系统版本变化。参考
+        <a href="https://support.apple.com/zh-cn/102445">Apple 安全提示说明</a> ·
+        <a href="https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac">Mac 使用手册</a> ·
+        <a href="https://support.apple.com/zh-cn/guide/mac-help/mh40616/14.0/mac/14.0">macOS 14 操作说明</a>
+    </footer>
+</main>
+</body>
+</html>

@@ -78,12 +78,17 @@
                             <button type="button" data-platform="macos" aria-pressed="false">macOS</button>
                         </div>
                     </div>
-                    <label class="build-check">
-                        <input type="checkbox" id="build-notarize">
-                        <span>苹果公证<span id="build-notary-time" class="build-meta">（慢，约 50 分钟）</span>
-                            <span id="build-note" class="build-meta">关闭时仍保留签名</span>
-                        </span>
-                    </label>
+                    <div class="build-check">
+                        <input type="checkbox" id="build-notarize" aria-describedby="build-note">
+                        <div>
+                            <label for="build-notarize">苹果公证<span id="build-notary-time" class="build-meta">（慢，约 50 分钟）</span></label>
+                            <div class="build-note-row">
+                                <span id="build-note" class="build-meta">关闭时仍保留签名</span>
+                                <a class="build-action" href="/macos-open.html" target="_blank" rel="noopener noreferrer"
+                                   aria-label="未公证包怎么打开？（新标签页）">未公证包怎么打开？<span aria-hidden="true">↗</span></a>
+                            </div>
+                        </div>
+                    </div>
                 </div>
                 <p id="build-validation" class="build-error" role="alert" hidden></p>
                 <button class="primary-btn" id="build-submit" disabled>开始打包</button>
