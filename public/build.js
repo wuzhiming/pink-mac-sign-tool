@@ -107,7 +107,8 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
             const data = await request('/branches' + (refresh ? '?refresh=1' : ''));
             branches = data.branches;
             const selected = el('branch').value || 'main';
-            el('branch').replaceChildren(...branches.map(b => new Option(b.name, b.name)));
+            el('branch').replaceChildren(...branches.map(b =>
+                new Option(b.version ? b.name + ' · v' + b.version : b.name, b.name)));
             if (branches.some(b => b.name === selected)) el('branch').value = selected;
             else el('branch').add(new Option(branches.length ? '请选择分支' : '暂无可用分支', '', true, true), 0);
             branchError = branches.length ? '' : '暂无包含 PinK Release (Ext) 工作流的分支。';
