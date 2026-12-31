@@ -29,7 +29,7 @@ function credentialsFor(profile, notarize) {
         if (!teamId) missing.push(prefix + 'TEAM_ID');
     }
     if (missing.length) {
-        const name = profile === 'sud' ? 'SUD 签名' : '原有签名';
+        const name = profile === 'sud' ? 'SUD 签名' : '雅基签名';
         throw new RequestError(503, 'SIGN_PROFILE_NOT_CONFIGURED',
             `${name}配置不完整，请联系管理员配置 ${missing.join('、')}。`);
     }
@@ -292,7 +292,7 @@ async function processBinaries(workingDir, options, logger = console.log, runtim
     }
 
     if (credentials) {
-        logger(profile === 'sud' ? '签名身份：SUD' : '签名身份：原有签名');
+        logger(profile === 'sud' ? '签名身份：SUD' : '签名身份：雅基签名');
         await signBinaries(binaries, credentials.identity, logger, runtime);
     }
 

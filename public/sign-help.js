@@ -11,8 +11,8 @@
 
 POST ${url}
 请求：multipart/form-data，仅一个名为 file 的文件字段。单个二进制直接上传；多个文件或 .app 目录先打包为 ZIP。不要手动设置 Content-Type，让客户端生成 boundary。
-当前签名身份为 ${profile === 'sud' ? 'SUD' : '原有签名'}，代码签名${sign ? '开启' : '关闭'}，苹果公证${notarize ? '开启' : '关闭'}，增加可执行权限${addExecPermission ? '开启' : '关闭'}。
-profile=sud（默认）使用 SUD 签名，profile=legacy 使用原有签名。签名和公证共用所选身份。配置缺失时请联系管理员，不要自动切换身份。
+当前签名身份为 ${profile === 'sud' ? 'SUD' : '雅基签名'}，代码签名${sign ? '开启' : '关闭'}，苹果公证${notarize ? '开启' : '关闭'}，增加可执行权限${addExecPermission ? '开启' : '关闭'}。
+profile=sud（默认）使用 SUD 签名，profile=legacy 使用雅基签名。签名和公证共用所选身份。配置缺失时请联系管理员，不要自动切换身份。
 sign、notarize、addExecPermission 只接受 true 或 false，省略时默认 true。notarize=true 必须同时 sign=true。以上参数都放在 URL 中，不要放到 multipart 字段中。
 接口复用网页签名处理逻辑，但直接等待并返回 ZIP，无需 Socket.io、会话 ID 或轮询。
 
