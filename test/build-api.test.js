@@ -283,6 +283,34 @@ test('历史和详情从已有安装包链接读取版本，不重新下载日�
     assert.deepEqual(github.logs, []);
 });
 
+test('macOS 未公证标记独立于版本号，保留预发布版本和原始下载地址', async t => {
+    const { service, github, get } = await setup(t);
+    const dmg = 'https://download.cocos.org/pink/PinK-darwin-arm64-261231142851-123-0.0.2.6-unnotarized.dmg';
+    const macos = { jobId: 1, status: 'success', downloads: { dmg } };
+    github.runsData = [run(123, 'in_progress')];
+    github.jobs = async () => ({ macos });
+    await service.requestSync(true);
+    // 仅 macOS 已产出时的运行中任务。
+    const [running] = (await get('')).running;
+    assert.equal(running.version, '0.0.2.6');
+    assert.equal(running.jobs.macos.unnotarized, true);
+    assert.equal(running.jobs.macos.downloads.dmg, dmg);
+    const zip = dmg.replace('0.0.2.6-unnotarized.dmg', '0.0.2.6-beta.1-unnotarized.zip');
+    const windows = { jobId: 2, status: 'success', downloads: { exe: 'https://download.cocos.org/pink/PinK-win32-x64-123-0.0.2.6.exe' } };
+    github.runsData = [run(123)];
+    github.jobs = async () => ({ windows, macos });
+    await service.requestSync(true);
+    const [history] = (await get('')).history;
+    assert.equal(history.version, '0.0.2.6');
+    assert.equal(history.jobs.macos.unnotarized, true);
+    assert.equal(history.jobs.windows.unnotarized, undefined);
+    const task = { id: 'cached', status: 'success' };
+    service.save({ ...task, jobs: { macos: { ...macos, downloads: { zip } } } });
+    assert.equal((await get('/cached')).version, '0.0.2.6-beta.1');
+    service.save({ ...task, jobs: { macos: { ...macos, downloads: { dmg: dmg.replace('-unnotarized', '') } } } });
+    assert.ok(!(await get('/cached')).jobs.macos.unnotarized);
+});
+
 test('SQLite 重启恢复进行中和排队任务，未知派发结果不自动重发', async t => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'pink-queue-'));
     t.after(() => rmSync(folder, { recursive: true, force: true }));
