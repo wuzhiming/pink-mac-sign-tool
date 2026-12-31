@@ -30,7 +30,7 @@ npm install
 
 ### 2. 配置环境变量
 
-在根目录的 `.env` 中配置签名身份。网页和 HTTP 接口默认使用 SUD。原来的 `APPLE_*` 保持不变，选择「原有签名」时使用。仅使用 PinK 自助打包或日志解密无需填写这些变量。
+在根目录的 `.env` 中配置签名身份。网页和 HTTP 接口默认使用 SUD。「雅基签名」沿用 `APPLE_*` 配置。仅使用 PinK 自助打包或日志解密无需填写这些变量。
 
 ```env
 # SUD（默认，profile=sud）
@@ -39,7 +39,7 @@ SUD_APPLE_ID=your-sud-apple-id@example.com
 SUD_APPLE_PASSWORD=your-sud-app-specific-password
 SUD_APPLE_TEAM_ID=SUDTeamID
 
-# 原有签名（profile=legacy）
+# 雅基签名（profile=legacy）
 APPLE_DEVELOPER_ID="Developer ID Application: XXX (YYY)"
 APPLE_ID=your-apple-id@email.com
 APPLE_PASSWORD=your-app-specific-password
@@ -47,9 +47,9 @@ APPLE_TEAM_ID=YourTeamID
 ```
 
 > [!TIP]
-> 每套身份都要在服务账号的钥匙串中安装对应证书和私钥。运行 `security find-identity -v -p codesigning` 查看签名身份。仅签名时只需对应的开发者签名身份，原有签名仍兼容 `CODESIGN_IDENTITY`。公证另需同一套 Apple ID、App 专用密码和 Team ID。修改配置后重启服务。
+> 每套身份都要在服务账号的钥匙串中安装对应证书和私钥。运行 `security find-identity -v -p codesigning` 查看签名身份。仅签名时只需对应的开发者签名身份，雅基签名仍兼容 `CODESIGN_IDENTITY`。公证另需同一套 Apple ID、App 专用密码和 Team ID。修改配置后重启服务。
 
-升级时请注意，未指定身份的旧脚本也会改用 SUD。需要继续使用原有证书的脚本请显式传入 `profile=legacy`。服务不会在两套配置间自动回退或混用凭据。
+升级时请注意，未指定身份的旧脚本也会改用 SUD。需要继续使用雅基证书的脚本请显式传入 `profile=legacy`。服务不会在两套配置间自动回退或混用凭据。
 
 ### 3. 运行服务
 
@@ -148,7 +148,7 @@ curl --fail-with-body -H 'Content-Type: application/json' -H "Idempotency-Key: $
 ## macOS 签名与公证使用指南
 
 1. **上传文件**：将包含 macOS 二进制文件的 `.zip` 压缩包或单个二进制文件上传。
-2. **选择签名身份**：选择 SUD（默认）或原有签名，再按需勾选签名、公证和执行权限。公证与签名使用同一套身份。
+2. **选择签名身份**：选择 SUD（默认）或雅基签名，再按需勾选签名、公证和执行权限。公证与签名使用同一套身份。
 3. **开始处理**：点击“处理并生成 ZIP 下载文件”，在页面下方的日志窗口观察进度。
 4. **下载结果**：看到“Process completed successfully!”提示后，点击下载链接获取处理后的文件。
 
@@ -158,7 +158,7 @@ curl --fail-with-body -H 'Content-Type: application/json' -H "Idempotency-Key: $
 
 四个可选参数均放在 URL 查询字符串中。文件仍通过 multipart 的 `file` 字段上传。
 
-- `profile` 仅支持 `sud`（默认）和 `legacy`（原有签名）。无效值返回 `400 INVALID_OPTIONS`，所选身份缺少必要配置返回 `503 SIGN_PROFILE_NOT_CONFIGURED`。
+- `profile` 仅支持 `sud`（默认）和 `legacy`（雅基签名）。无效值返回 `400 INVALID_OPTIONS`，所选身份缺少必要配置返回 `503 SIGN_PROFILE_NOT_CONFIGURED`。
 - `sign`、`notarize`、`addExecPermission` 均只接受 `true` 或 `false`，省略时默认 `true`。公证必须同时开启签名。
 
 ```bash
