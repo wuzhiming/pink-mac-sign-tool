@@ -457,7 +457,22 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
     height: 3rem;
 }
 .build-fields input::placeholder { color: #92a1bb; }
-.build-fields select { cursor: pointer; }
+.build-revision { display: inline-flex; align-items: baseline; gap: 0.75rem; }
+.build-revision span:empty { display: none; }
+.build-select { position: relative; margin-top: 0.45rem; }
+.build-fields select { appearance: none; margin-top: 0; padding-right: 2.5rem; cursor: pointer; }
+.build-select::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: 1rem;
+    width: 0.5rem;
+    height: 0.5rem;
+    border: solid #cbd5e1;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-70%) rotate(45deg);
+    pointer-events: none;
+}
 .build-fields select option { background: var(--bg-color); }
 .build-platform { display: flex; padding: 4px; }
 .build-platform button { flex: 1; color: #bbc8dd; font: inherit; border: 1px solid transparent; border-radius: 0.5rem; }

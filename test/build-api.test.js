@@ -19,6 +19,7 @@ function mock() {
     return {
         sent: [], runsData: [], logs: [], reads: 0,
         async branches() { this.reads++; return [{ name: 'main', sha }]; },
+        async version() { return null; },
         async head() { return sha; },
         async dispatch(task) {
             this.sent.push(task);
@@ -117,6 +118,40 @@ test('HTTP 默认值、分支校验、跨站限制、幂等重试和 Team', asyn
     assert.equal(next.position, 1);
     assert.equal(next.team, 'QA');
     assert.equal(github.reads, 1);
+});
+
+test('任务入队时保存版本，分支更新不改变排队和运行记录的版本', async t => {
+    const { github, service, get, post } = await setup(t);
+    const ref = { name: 'main', sha, version: '0.0.2.6' };
+    github.branches = async () => [ref];
+    const first = await (await post({})).json();
+    await service.syncing;
+    const second = await (await post({})).json();
+    await service.syncing;
+    ref.version = '0.0.2.7';
+    const { running, queue } = await get('');
+    assert.equal(running[0].version, '0.0.2.6');
+    assert.equal(queue[0].version, '0.0.2.6');
+    assert.equal((await get('/' + first.id)).version, '0.0.2.6');
+    assert.equal((await get('/' + second.id)).version, '0.0.2.6');
+    github.runsData = [{ ...run(1, 'in_progress'), head_sha: 'b'.repeat(40) }];
+    github.version = async commit => commit === 'b'.repeat(40) ? '0.0.2.8' : null;
+    await service.requestSync(true);
+    assert.equal((await get('/' + first.id)).version, '0.0.2.8');
+});
+
+test('从 GitHub 同步的运行任务和旧队列按同一提交补查一次版本', async t => {
+    const { github, service, get } = await setup(t);
+    const reads = [];
+    github.version = async commit => { reads.push(commit); return '0.0.2.5'; };
+    github.runsData = [run(100, 'in_progress')];
+    service.save({ id: 'legacy', sha, status: 'queued', jobs: {} });
+    await service.requestSync(true);
+    await service.requestSync(true);
+    const { running, queue } = await get('');
+    assert.equal(running[0].version, '0.0.2.5');
+    assert.equal(queue[0].version, '0.0.2.5');
+    assert.deepEqual(reads, [sha]);
 });
 
 test('已有外部构建时等待，10 个排队后拒收第 11 个，按入队顺序派发', async t => {

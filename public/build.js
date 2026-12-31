@@ -69,6 +69,7 @@
 
     function updateForm() {
         const ref = branches.find(b => b.name === el('branch').value);
+        el('version').textContent = ref?.version || '';
         el('sha').textContent = ref ? ref.sha.slice(0, 7) : '';
         const full = snapshot && snapshot.queue.length >= snapshot.limit;
         const invalid = branchError || (branches.length && !ref ? '请从列表中选择包含打包工作流的分支。' : '');
@@ -107,8 +108,7 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
             const data = await request('/branches' + (refresh ? '?refresh=1' : ''));
             branches = data.branches;
             const selected = el('branch').value || 'main';
-            el('branch').replaceChildren(...branches.map(b =>
-                new Option(b.version ? b.name + ' · v' + b.version : b.name, b.name)));
+            el('branch').replaceChildren(...branches.map(b => new Option(b.name, b.name)));
             if (branches.some(b => b.name === selected)) el('branch').value = selected;
             else el('branch').add(new Option(branches.length ? '请选择分支' : '暂无可用分支', '', true, true), 0);
             branchError = branches.length ? '' : '暂无包含 PinK Release (Ext) 工作流的分支。';
@@ -124,7 +124,8 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
     }
 
     function describe(task) {
-        return [task.branch, task.team, task.sha.slice(0, 7), task.notarize ? '公证' : ''].filter(Boolean).join(' · ');
+        return [task.branch, task.version && 'v' + task.version, task.team, task.sha.slice(0, 7),
+            task.notarize ? '公证' : ''].filter(Boolean).join(' · ');
     }
 
     const dialog = el('dialog');
@@ -210,7 +211,8 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
         if (task.version) row.append(node('span', 'v' + task.version, 'build-state'));
         row.append(node('span', [task.team, task.sha.slice(0, 7),
             task.notarize ? '公证' : ''].filter(Boolean).join(' · '), 'build-meta'));
-        if (task.canCancel) row.append(cancelButton(task));
+        if (task.status === 'queued') row.append(node('span', platforms[task.platform], 'build-meta'));
+        if (task.canCancel || task.status === 'queued') row.append(cancelButton(task));
         if (task.status === 'cancelling') row.append(node('span', '取消中…', 'build-state'));
         return row;
     }
@@ -275,9 +277,7 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
         if (JSON.stringify(previous?.queue) !== JSON.stringify(queue)) {
             el('queue').replaceChildren(...queue.map(task => {
                 const item = node('li');
-                const row = node('div', '', 'build-label');
-                row.append(node('span', describe(task) + ' · ' + platforms[task.platform]), cancelButton(task));
-                item.append(row);
+                item.append(title(task));
                 return item;
             }));
         }
