@@ -497,9 +497,11 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .build-platform { display: flex; padding: 4px; }
 .build-platform button { flex: 1; color: #bbc8dd; font: inherit; border: 1px solid transparent; border-radius: 0.5rem; }
 .build-platform button[aria-pressed=true] { background: #7361cc55; border-color: #a796fd8c; color: white; font-weight: 600; }
-.build-check { min-height: 3rem; cursor: pointer; }
-.build-check input { width: 21px; height: 21px; accent-color: #8b5cf6; }
-#build-note { display: block; }
+.build-check { min-height: 3rem; flex-wrap: nowrap; }
+.build-check label, .build-check input { cursor: pointer; }
+.build-check input { flex: none; width: 21px; height: 21px; accent-color: #8b5cf6; }
+.build-note-row { display: flex; flex-wrap: wrap; gap: 0 0.85rem; }
+.build-note-row a { text-underline-offset: 3px; white-space: nowrap; }
 #build-feedback { color: #86efac; margin-top: 1rem; }
 #build-panel .build-error { color: #fca5a5; font-size: 0.93rem; line-height: 1.6; }
 #build-validation, #build-sync { margin-bottom: 1rem; }
