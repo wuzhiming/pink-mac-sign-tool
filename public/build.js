@@ -86,6 +86,11 @@ ${JSON.stringify(options())}
 默认 main、both、不公证。platform 可选 windows、macos、both，仅 macOS 支持公证。team 可选，最多 32 个字符。
 收到 202 后记录 id，每 20 秒 GET ${api}/{id}。queued、dispatching、running、cancelling 表示尚未结束。success、failed、cancelled、unknown 时停止轮询，报告各平台结果、message 和 jobs 中的 downloads。成功平台的链接仍在提取时稍后再查。unknown 时请联系管理员，禁止自动重复提交。
 仅在我要求取消时，向 ${api}/{id}/cancel/prepare POST 空 JSON 对象。向我展示返回的任务，请我再次确认。收到明确确认且等待至少 5 秒后，将返回的 token 以 JSON 对象 POST 到 ${api}/{id}/cancel。取消中请继续查询，确认过期或状态改变需重新确认。
+仅在我明确要求对已有 DMG 补公证时执行以下步骤，无需重新打包。
+1. 在任务列表中找到 jobs.macos.canNotarize 为 true 的目标，向 ${api}/{id}/notarize/prepare POST 空 JSON 对象。
+2. 向我展示分支、版本、提交、Team 和返回的 dmg 地址，明确说明会把原 DMG 提交给 Apple，预计需要 40–50 分钟，下载链接不变，离线验证仍可能受限。必须再次询问并等待我明确确认。
+3. 确认后且经过 waitMs 毫秒，POST ${api}/{id}/notarize，JSON 请求体为 {"token":"上一步返回的令牌"}。令牌过期或包变化时必须重新确认。不要自动重复提交。
+4. 收到 202 后每 30 秒 GET ${api}/notarizations/{返回的补公证任务 id}。仅 accepted 表示公证成功，返回原 DMG 链接。failed 或 unknown 时报告 message 并停止。提交超时先查询原打包任务的 jobs.macos.notarization。
 GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页，每页 10 组。错误读取 error.message，429 表示队列已满，请告知我。`;
         if (el('ai').value !== instructions) el('ai').value = instructions;
     }
@@ -131,8 +136,8 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
     const dialog = el('dialog');
     const confirm = el('confirm');
     let pending = null;
-    function cancelRequest(id, suffix, body) {
-        return request('/' + encodeURIComponent(id) + '/cancel' + suffix, {
+    function actionRequest(action, suffix, body) {
+        return request('/' + encodeURIComponent(action.id) + '/' + action.type + suffix, {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
         });
     }
@@ -142,39 +147,51 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
         button.type = 'button';
         button.title = '取消打包';
         button.setAttribute('aria-label', '取消打包 ' + describe(task) + ' · ' + platforms[task.platform]);
-        button.onclick = async () => {
-            const action = { id: task.id };
-            pending = action;
-            show('cancel-result', '');
-            show('cancel-error', '');
-            el('target').textContent = describe(task) + ' · ' + platforms[task.platform];
-            el('impact').textContent = task.status === 'queued' ? '确认后，这个任务将从队列中移除。'
-                : '将停止这次打包的所有未完成平台。已生成的安装包会保留。';
-            el('keep').disabled = false;
-            confirm.disabled = true;
-            confirm.textContent = '确认取消（5 秒）';
-            dialog.showModal();
-            try {
-                const data = await cancelRequest(action.id, '/prepare', {});
-                if (pending !== action) return;
-                if (data.task.status !== task.status) throw new Error('任务状态已变化，请关闭窗口后重新确认。');
-                action.token = data.token;
-                const ready = performance.now() + data.waitMs;
-                action.timer = setInterval(() => {
-                    const seconds = Math.ceil((ready - performance.now()) / 1000);
-                    if (seconds > 0) {
-                        confirm.textContent = '确认取消（' + seconds + ' 秒）';
-                    } else {
-                        clearInterval(action.timer);
-                        confirm.textContent = '确认取消';
-                        confirm.disabled = false;
-                    }
-                }, 100);
-            } catch (error) {
-                if (pending === action) show('cancel-error', error.message, true);
-            }
-        };
+        button.onclick = () => openConfirmation(task, 'cancel');
         return button;
+    }
+
+    async function openConfirmation(task, type) {
+        const notarize = type === 'notarize';
+        const action = { id: task.id, type, label: notarize ? '确认补公证' : '确认取消' };
+        pending = action;
+        show('cancel-result', '');
+        show('cancel-error', '');
+        dialog.classList.toggle('is-notary', notarize);
+        el('question').textContent = notarize ? '确认补公证？' : '确认取消打包？';
+        el('target').textContent = describe(task) + ' · ' + (notarize ? 'macOS' : platforms[task.platform]);
+        const dmg = task.jobs.macos?.downloads?.dmg;
+        show('dmg-name', notarize ? dmg.split('/').pop() : '');
+        show('estimate', notarize ? '预计需要 40–50 分钟' : '');
+        el('impact').textContent = notarize
+            ? '请确认这份 DMG 已通过测试。服务器将用 SUD 账号把原文件提交给 Apple。下载链接保持不变，离线时可能无法验证公证。提交后可以关闭页面。'
+            : task.status === 'queued' ? '确认后，这个任务将从队列中移除。'
+                : '将停止这次打包的所有未完成平台。已生成的安装包会保留。';
+        el('keep').textContent = notarize ? '暂不公证' : '保留任务';
+        el('keep').disabled = false;
+        confirm.disabled = true;
+        confirm.textContent = action.label + '（5 秒）';
+        dialog.showModal();
+        try {
+            const data = await actionRequest(action, '/prepare', {});
+            if (pending !== action) return;
+            if (notarize ? data.dmg !== dmg || data.task.jobs.macos.jobId !== task.jobs.macos.jobId
+                : data.task.status !== task.status) throw new Error('任务状态已变化，请关闭窗口后重新确认。');
+            action.token = data.token;
+            const ready = performance.now() + data.waitMs;
+            action.timer = setInterval(() => {
+                const seconds = Math.ceil((ready - performance.now()) / 1000);
+                if (seconds > 0) {
+                    confirm.textContent = action.label + '（' + seconds + ' 秒）';
+                } else {
+                    clearInterval(action.timer);
+                    confirm.textContent = action.label;
+                    confirm.disabled = false;
+                }
+            }, 100);
+        } catch (error) {
+            if (pending === action) show('cancel-error', error.message, true);
+        }
     }
 
     el('keep').onclick = () => dialog.close();
@@ -188,17 +205,17 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
         pending.sending = true;
         confirm.disabled = true;
         el('keep').disabled = true;
-        confirm.textContent = '正在取消…';
+        confirm.textContent = pending.type === 'notarize' ? '正在提交…' : '正在取消…';
         try {
-            const task = await cancelRequest(pending.id, '', { token: pending.token });
-            if (task.id !== submittedId) {
+            const task = await actionRequest(pending, '', { token: pending.token });
+            if (pending.type === 'cancel' && task.id !== submittedId) {
                 show('cancel-result', describe(task) + ' · ' + (task.status === 'cancelling' ? '已提交取消请求' : states[task.status]));
             }
             dialog.close();
         } catch (error) {
             pending.sending = false;
             el('keep').disabled = false;
-            confirm.textContent = '确认取消';
+            confirm.textContent = pending.label;
             show('cancel-error', error.message, true);
         } finally {
             refresh();
@@ -222,6 +239,19 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
         return Math.floor(seconds / 60) + '分' + String(seconds % 60).padStart(2, '0') + '秒';
     }
 
+    function notaryStatus(item) {
+        const labels = {
+            downloading: '正在下载 DMG', verifying: '正在验证签名', submitting: '正在提交 Apple',
+            processing: 'DMG · Apple 公证中', accepted: 'DMG 已公证', failed: 'DMG 补公证失败', unknown: '提交结果待确认'
+        };
+        const line = node('div', '', 'notary-status build-meta');
+        const clock = node('time', duration(item.startedAt, item.completedAt));
+        if (!item.completedAt) clock.dataset.start = item.startedAt;
+        line.append(node('span', labels[item.status], item.status === 'accepted' ? 'notary-success' : 'build-state'), clock);
+        if (item.message) line.append(node('span', item.message, 'build-error'));
+        return line;
+    }
+
     function renderTask(task, history) {
         const record = node('div', '', history ? 'build-record' : 'build-current');
         const info = node('div');
@@ -237,7 +267,7 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
             if (!job && (history || (task.platform && !['both', p].includes(task.platform)))) continue;
             const row = node('div', '', 'build-line');
             const label = node('span', platforms[p]);
-            if (p === 'macos' && job?.unnotarized) label.append(node('small', '未公证', 'build-unnotarized'));
+            if (p === 'macos' && job?.unnotarized && !job.notarization) label.append(node('small', '未公证', 'build-unnotarized'));
             row.append(label);
             if (job?.startedAt && (job.completedAt || job.status === 'in_progress')) {
                 const clock = node('time', duration(job.startedAt, job.completedAt), 'build-meta');
@@ -254,11 +284,18 @@ GET ${api}?days=7&page=1 可查 running、queue 和 history，按 pages 翻页�
                     link.target = '_blank';
                     link.rel = 'noopener noreferrer';
                     row.append(link);
+                    if (p === 'macos' && ext === 'dmg' && job.canNotarize) {
+                        const button = node('button', job.notarization ? '重试补公证' : '补公证', 'notary-action');
+                        button.type = 'button';
+                        button.onclick = () => openConfirmation(task, 'notarize');
+                        row.append(button);
+                    }
                 }
             } else {
                 const status = job?.status || (task.status === 'dispatching' ? 'dispatching' : 'queued');
                 row.append(node('span', states[status] || status, history ? 'build-error' : 'build-state'));
             }
+            if (job?.notarization) row.append(notaryStatus(job.notarization));
             lines.append(row);
         }
         if (!lines.childElementCount && !history) lines.append(node('span', '等待 GitHub 分配任务', 'build-meta'));
