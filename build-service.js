@@ -1,12 +1,13 @@
 const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 const { createGitHub } = require('./build-github');
+const { DmgNotary, eligibleDmg, ESTIMATE } = require('./dmg-notary');
 
 const WEEK = 7 * 86400000;
 const PAGE_SIZE = 10;
 const LIMIT = 10;
 const ACTIVE = ['dispatching', 'running', 'cancelling'];
-const CANCEL_DELAY = 5000;
+const CONFIRM_DELAY = 5000;
 const uncertain = '无法确认是否已开始打包，请联系管理员核对，避免重复提交。';
 
 function canCancel(task) {
@@ -30,7 +31,7 @@ function options(body) {
 }
 
 // 从已缓存的安装包名读取实际版本，旧记录也无需重新拉取日志。
-function withVersion(task) {
+function withVersion(task, notary) {
     let version;
     const jobs = { ...task.jobs };
     for (const [platform, job] of Object.entries(jobs)) {
@@ -41,12 +42,18 @@ function withVersion(task) {
             version ??= filename.match(/-v?(\d+(?:\.\d+){2,3}(?:-[\w.-]+)?)\.(?:zip|exe|dmg)$/i)?.[1];
         }
     }
+    const dmg = eligibleDmg(task);
+    if (dmg) {
+        const notarization = notary.lookup(dmg);
+        jobs.macos = { ...jobs.macos, notarization, unnotarized: notarization?.status !== 'accepted',
+            canNotarize: !notarization || notarization.status === 'failed' };
+    }
     return { ...task, jobs, version: version ?? task.version ?? null };
 }
 
 // 单进程负责整个队列。每次状态变化立即落盘，浏览器断开不影响任务。
 class BuildService {
-    constructor(filename, github = createGitHub()) {
+    constructor(filename, github = createGitHub(), notaryDriver) {
         this.github = github;
         this.db = new DatabaseSync(filename);
         this.db.exec(`CREATE TABLE IF NOT EXISTS builds (
@@ -55,6 +62,7 @@ class BuildService {
         this.tasks = new Map();
         this.fetching = new Map();
         this.confirmations = new Map();
+        this.notary = new DmgNotary(this.db, notaryDriver);
         for (const { record } of this.db.prepare('SELECT record FROM builds ORDER BY rowid').all()) {
             const task = JSON.parse(record);
             this.tasks.set(task.id, task);
@@ -122,28 +130,51 @@ class BuildService {
         const task = this.tasks.get(id);
         if (!task) fail(404, 'NOT_FOUND', '找不到打包任务。');
         this.lastVisit = Date.now();
-        return { ...withVersion(task), canCancel: canCancel(task), position: this.waiting().indexOf(task) + 1 };
+        return { ...withVersion(task, this.notary), canCancel: canCancel(task), position: this.waiting().indexOf(task) + 1 };
     }
 
     prepareCancel(id) {
         const task = this.get(id);
         if (!task.canCancel) fail(409, 'NOT_CANCELLABLE', '任务状态已变化，当前无法取消。');
+        return this.prepareConfirmation(task, 'cancel', { status: task.status });
+    }
+
+    prepareNotarize(id) {
+        const task = this.get(id);
+        const url = this.notary.target(task);
+        const confirmation = this.prepareConfirmation(task, 'notarize', {
+            url, jobId: task.jobs.macos.jobId, attempt: task.attempt, previous: this.notary.lookup(url)?.id
+        });
+        return { ...confirmation, estimate: ESTIMATE, dmg: url };
+    }
+
+    notarize(id, token) {
+        const entry = this.consumeConfirmation(id, 'notarize', token);
+        return this.notary.start(this.get(id), entry);
+    }
+
+    prepareConfirmation(task, action, details) {
         const token = randomUUID();
         const now = Date.now();
         for (const [key, entry] of this.confirmations) {
             if (entry.expires <= now) this.confirmations.delete(key);
         }
-        this.confirmations.set(token, { id, status: task.status, ready: now + CANCEL_DELAY, expires: now + 120000 });
-        return { token, waitMs: CANCEL_DELAY, task };
+        this.confirmations.set(token, { id: task.id, action, ...details, ready: now + CONFIRM_DELAY, expires: now + 120000 });
+        return { token, waitMs: CONFIRM_DELAY, task };
     }
 
-    async cancel(id, token) {
+    consumeConfirmation(id, action, token) {
         const entry = this.confirmations.get(token);
-        if (!entry || entry.id !== id || Date.now() >= entry.expires) {
-            fail(409, 'INVALID_CONFIRMATION', '确认已失效，请重新点击取消。');
+        if (!entry || entry.id !== id || entry.action !== action || Date.now() >= entry.expires) {
+            fail(409, 'INVALID_CONFIRMATION', '确认已失效，请重新发起操作。');
         }
         if (Date.now() < entry.ready) fail(409, 'TOO_EARLY', '请等待 5 秒后再确认。');
         this.confirmations.delete(token);
+        return entry;
+    }
+
+    async cancel(id, token) {
+        const entry = this.consumeConfirmation(id, 'cancel', token);
         const task = this.tasks.get(id);
         if (!task || !canCancel(task) || task.status !== entry.status) {
             fail(409, 'STATE_CHANGED', '任务状态已变化，请重新核对后再取消。');
@@ -181,9 +212,9 @@ class BuildService {
         const pages = Math.max(1, Math.ceil(history.length / PAGE_SIZE));
         page = Math.min(page, pages);
         return {
-            running: this.running().map(task => ({ ...withVersion(task), canCancel: canCancel(task) })),
+            running: this.running().map(task => ({ ...withVersion(task, this.notary), canCancel: canCancel(task) })),
             queue: this.waiting(), limit: LIMIT,
-            history: history.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(withVersion),
+            history: history.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(task => withVersion(task, this.notary)),
             page, pages, total: history.length, pageSize: PAGE_SIZE,
             lastSync: this.lastSync, error: this.error,
             latestFailure: recent.find(t => ['failed', 'unknown'].includes(t.status)) || null
@@ -191,6 +222,9 @@ class BuildService {
     }
 
     start() {
+        this.notary.poll();
+        this.notaryTimer = setInterval(() => this.notary.poll(), 30000);
+        this.notaryTimer.unref();
         this.timer = setInterval(() => this.requestSync(), 5000);
         this.timer.unref();
         this.requestSync();
@@ -198,6 +232,8 @@ class BuildService {
 
     async close() {
         clearInterval(this.timer);
+        clearInterval(this.notaryTimer);
+        await Promise.all([this.notary.uploading, ...this.notary.work.values()]);
         await this.syncing;
         while (this.fetching.size) await Promise.all(this.fetching.values());
         this.db.close();

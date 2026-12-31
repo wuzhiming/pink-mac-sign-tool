@@ -40,9 +40,11 @@
                 </details>
             </div>
             <p id="build-cancel-result" role="status" hidden></p>
-            <dialog id="build-dialog" aria-labelledby="build-question" aria-describedby="build-target build-impact">
+            <dialog id="build-dialog" aria-labelledby="build-question" aria-describedby="build-target build-dmg-name build-estimate build-impact">
                 <h3 id="build-question">确认取消打包？</h3>
                 <p id="build-target"></p>
+                <p id="build-dmg-name" class="build-meta" hidden></p>
+                <p id="build-estimate" hidden></p>
                 <p id="build-impact" class="build-meta"></p>
                 <p id="build-cancel-error" class="build-error" role="alert" hidden></p>
                 <div class="build-confirm-actions">
@@ -100,7 +102,7 @@
             </section>
             <details class="api-help">
                 <summary>让 AI 直接调用 · 打包接口说明</summary>
-                <p class="section-description">说明会同步上方选项。把它复制给能访问此内网地址的 AI，即可提交打包、查询进度和获取下载链接。</p>
+                <p class="section-description">说明会同步上方选项。复制给能访问此内网地址的 AI，可提交打包、查询进度、获取下载链接或对已有 DMG 补公证。</p>
                 <textarea id="build-ai" class="api-instructions" aria-label="可复制给 AI 的打包接口说明" readonly rows="12" spellcheck="false"></textarea>
                 <button id="build-copy" class="secondary-btn">复制给 AI</button>
                 <span id="build-copied" class="copy-status" role="status"></span>

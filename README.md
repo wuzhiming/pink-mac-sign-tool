@@ -88,7 +88,23 @@ gh api repos/SUD-GLOBAL/PinK/actions/workflows/pink-release-ext.yml --jq .state
 
 用单个 Node 进程启动，避免多个服务同时派发。Node 22.12 需要 `--experimental-sqlite`，仓库的 npm 脚本已包含此参数。SQLite 默认保存在项目根目录的 `builds.sqlite`，可通过 `PINK_BUILD_DB` 指定持久化文件路径，父目录需可写。重启后继续处理队列和已关联的 GitHub Run。派发途中丢失响应的任务标为 `unknown`，先检查 GitHub 是否已创建运行，再决定是否重新提交。
 
-服务只缓存任务和链接。成功的构建 Job 会从日志中提取 HTTPS 地址，下载直接访问 CDN。链接提取失败时约 5 分钟后再试。手动重跑时会识别新的 Job，复用未变的下载地址。同步时清理超过 7 天的已结束任务。
+成功的构建 Job 会从日志中提取 HTTPS 地址，用户下载直接访问 CDN。链接提取失败时约 5 分钟后再试。手动重跑时会识别新的 Job，复用未变的下载地址。同步时清理超过 7 天的已结束构建。
+
+### 测试通过后给 DMG 补公证
+
+在未公证的 DMG 旁点击「补公证」，核对版本、提交和文件名。等待 5 秒后点击「确认补公证」。**预计需要 40–50 分钟**，提交后可关闭网页。回到同一条打包记录即可查看当前阶段和耗时。
+
+服务下载这次构建生成的原始 DMG，验证 Developer ID 签名、SUD 团队和文件标识，再把文件提交给 Apple。整个过程不重新打包、签名、装订票据或覆盖 CDN 文件，下载地址和文件内容保持不变，文件名仍含 `-unnotarized`。Apple 通过后页面显示「DMG 已公证」。首次打开时 Mac 需要联网查询公证票据，离线时仍可能遇到验证提示。详见 [Apple 公证说明](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)。
+
+部署在能运行 `xcrun notarytool` 的 Mac 上，在服务端 `.env` 中填写以下三项并重启。已有 SUD 配置可直接复用。补公证无需签名私钥。请仅向有权提交公证的内网用户开放此服务。
+
+```env
+SUD_APPLE_ID=Apple账号
+SUD_APPLE_PASSWORD=App专用密码
+SUD_APPLE_TEAM_ID=签署该DMG的团队ID
+```
+
+同一时间只下载和上传一份 DMG，单个文件最大 2 GiB，提交结束后删除临时文件。Apple 审核期间可以提交其他包。请保留 SQLite 文件，其中按原始 URL 单独保存补公证记录。重启后服务会继续查询已拿到提交编号的任务。若提交时中断且未拿到编号，管理员需用 `xcrun notarytool history` 核对，避免重复上传。
 
 ### 打包 HTTP 接口
 
@@ -115,6 +131,13 @@ curl --fail-with-body -H 'Content-Type: application/json' -H "Idempotency-Key: $
 取消分两步，均使用 `application/json`。先向 `POST /api/builds/{id}/cancel/prepare` 发送 `{}`，核对返回的 `task` 并向用户二次确认。获得确认且经过 `waitMs`（5000 毫秒）后，向 `POST /api/builds/{id}/cancel` 发送 `{"token":"上一步返回的值"}`。确认令牌限当前任务使用一次，2 分钟过期。返回 200 表示已从队列移除，202 表示正在取消，状态为 `cancelling` 时继续查询直到结束。
 
 错误信息在 `error.code` 和 `error.message`。参数错误返回 400，相同请求标识提交不同参数或取消确认无效返回 409，排队已满返回 `429 QUEUE_FULL`。GitHub 同步异常时保留队列和已有记录，暂停派发，恢复后继续。
+
+### DMG 补公证 HTTP 接口（供 AI 和脚本使用）
+
+1. 从打包列表或详情选择 `jobs.macos.canNotarize` 为 `true` 的记录。向 `POST /api/builds/{构建 id}/notarize/prepare` 发送 `{}`。服务只使用该记录的 DMG，不接受自定义地址。
+2. 展示返回的 `task` 中的分支、版本、提交、Team 及 `dmg` 地址，说明会提交给 Apple，预计需要 **40–50 分钟**，原链接不变，离线验证可能受限。必须向用户二次确认，未得到明确同意时停止。
+3. 得到确认且已等待 `waitMs`（5000 毫秒）后，向 `POST /api/builds/{构建 id}/notarize` 发送 `{"token":"准备步骤返回的值"}`。两个 POST 均用 `application/json`。令牌单次有效，2 分钟过期，包发生变化需重新确认。响应超时先查询原构建的 `jobs.macos.notarization`，不要重复提交。
+4. 收到 202 后，用响应中的补公证任务 `id` 每 30 秒查询 `GET /api/builds/notarizations/{补公证任务 id}`。用 `startedAt` 和 `completedAt` 计算耗时，后者为空时使用当前时间。进行中的状态依次为 `downloading`、`verifying`、`submitting`、`processing`。只有 `accepted` 表示成功，返回原 `url`。遇到 `failed` 或 `unknown` 时停止并报告 `message`。失败后可以重新确认，结果不明时请管理员核对。
 
 ## macOS 签名与公证使用指南
 

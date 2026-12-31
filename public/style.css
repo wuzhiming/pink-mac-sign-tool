@@ -441,6 +441,9 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .build-confirm-actions button { padding: 0.7rem 1rem; font-size: 0.95rem; }
 #build-confirm { background: #be303e; color: white; min-width: 9rem; }
 #build-confirm:hover:enabled { background: #dc3545; }
+#build-dialog.is-notary #build-confirm { background: var(--primary-gradient); }
+#build-estimate { color: #fcd28b; font-weight: 600; }
+#build-dmg-name { overflow-wrap: anywhere; }
 .build-activity details, .build-current + .build-current { margin-top: 0.8rem; padding-top: 0.8rem; border-top: 1px solid var(--glass-border); }
 .build-fields, .build-clocks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
 .build-clocks { margin-top: 0.9rem; }
@@ -492,7 +495,22 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .build-unnotarized { margin-left: 0.45rem; color: #fcd28b; white-space: nowrap; }
 .build-line + .build-line { margin-top: 0.5rem; }
 .build-clocks .build-line { margin-top: 0; }
-.build-files { width: min(100%, 320px); }
+.build-files { width: min(100%, 398px); }
+.build-line .notary-action {
+    background: #8b5cf625;
+    color: #d8c9ff;
+    border: 1px solid #a78bfa80;
+    border-radius: 0.5rem;
+    padding: 0.45rem 0.65rem;
+    font-size: 0.83rem;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+}
+.build-line .notary-action:hover { background: #8b5cf64d; }
+.notary-status { flex-basis: 100%; display: flex; gap: 0.4rem 0.8rem; flex-wrap: wrap; }
+.notary-status .build-error { flex-basis: 100%; }
+.notary-success { color: #86efac; }
 .build-line .download-btn { font-size: 0.83rem; padding: 0.45rem 0.7rem; border-radius: 0.5rem; background: #22c55e21; color: #90efb8; border: 1px solid #22c55e56; }
 .build-line .download-btn:hover { background: #22c55e40; }
 #build-pages { justify-content: center; margin-top: 1.5rem; font-size: 0.9rem; }
