@@ -39,6 +39,17 @@
                     <ol id="build-queue"></ol>
                 </details>
             </div>
+            <p id="build-cancel-result" role="status" hidden></p>
+            <dialog id="build-dialog" aria-labelledby="build-question" aria-describedby="build-target build-impact">
+                <h3 id="build-question">确认取消打包？</h3>
+                <p id="build-target"></p>
+                <p id="build-impact" class="build-meta"></p>
+                <p id="build-cancel-error" class="build-error" role="alert" hidden></p>
+                <div class="build-confirm-actions">
+                    <button type="button" class="secondary-btn" id="build-keep" autofocus>保留任务</button>
+                    <button type="button" class="secondary-btn" id="build-confirm" disabled>确认取消（5 秒）</button>
+                </div>
+            </dialog>
             <p id="build-sync" class="build-error" role="status" hidden></p>
             <form id="build-form">
                 <div class="build-fields">

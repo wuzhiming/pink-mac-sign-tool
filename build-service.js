@@ -5,8 +5,14 @@ const { createGitHub } = require('./build-github');
 const WEEK = 7 * 86400000;
 const PAGE_SIZE = 10;
 const LIMIT = 10;
-const ACTIVE = ['dispatching', 'running'];
-const uncertain = '无法确认 GitHub 是否收到请求，请核对 Actions 记录，避免重复提交。';
+const ACTIVE = ['dispatching', 'running', 'cancelling'];
+const CANCEL_DELAY = 5000;
+const uncertain = '无法确认是否已开始打包，请联系管理员核对，避免重复提交。';
+
+function canCancel(task) {
+    return !task.id.startsWith('gh-') && (task.status === 'queued' ||
+        (task.status === 'running' && !!task.runId && (task.attempt ?? 1) === 1));
+}
 
 function fail(status, code, message) {
     throw Object.assign(new Error(message), { status, code });
@@ -44,6 +50,7 @@ class BuildService {
         )`);
         this.tasks = new Map();
         this.fetching = new Map();
+        this.confirmations = new Map();
         for (const { record } of this.db.prepare('SELECT record FROM builds ORDER BY rowid').all()) {
             const task = JSON.parse(record);
             this.tasks.set(task.id, task);
@@ -110,7 +117,54 @@ class BuildService {
         const task = this.tasks.get(id);
         if (!task) fail(404, 'NOT_FOUND', '找不到打包任务。');
         this.lastVisit = Date.now();
-        return { ...withVersion(task), position: this.waiting().indexOf(task) + 1 };
+        return { ...withVersion(task), canCancel: canCancel(task), position: this.waiting().indexOf(task) + 1 };
+    }
+
+    prepareCancel(id) {
+        const task = this.get(id);
+        if (!task.canCancel) fail(409, 'NOT_CANCELLABLE', '任务状态已变化，当前无法取消。');
+        const token = randomUUID();
+        const now = Date.now();
+        for (const [key, entry] of this.confirmations) {
+            if (entry.expires <= now) this.confirmations.delete(key);
+        }
+        this.confirmations.set(token, { id, status: task.status, ready: now + CANCEL_DELAY, expires: now + 120000 });
+        return { token, waitMs: CANCEL_DELAY, task };
+    }
+
+    async cancel(id, token) {
+        const entry = this.confirmations.get(token);
+        if (!entry || entry.id !== id || Date.now() >= entry.expires) {
+            fail(409, 'INVALID_CONFIRMATION', '确认已失效，请重新点击取消。');
+        }
+        if (Date.now() < entry.ready) fail(409, 'TOO_EARLY', '请等待 5 秒后再确认。');
+        this.confirmations.delete(token);
+        const task = this.tasks.get(id);
+        if (!task || !canCancel(task) || task.status !== entry.status) {
+            fail(409, 'STATE_CHANGED', '任务状态已变化，请重新核对后再取消。');
+        }
+        if (task.status === 'queued') {
+            this.finish(task, 'cancelled', '已从队列移除。');
+            return this.get(id);
+        }
+
+        // 先占住当前执行位，直到同步确认远端已结束才允许派发下一单。
+        this.save({ ...task, status: 'cancelling', cancelAt: Date.now() });
+        try {
+            const run = await this.github.run(task.runId);
+            if (run.status === 'completed' || run.run_attempt !== 1) {
+                fail(409, 'STATE_CHANGED', '任务已结束或已重跑，无法取消原任务。');
+            }
+            await this.github.cancel(task.runId);
+        } catch (error) {
+            const current = this.tasks.get(id);
+            if (current.status === 'cancelling') this.save({ ...current, status: 'running', cancelAt: null });
+            if (error.code === 'STATE_CHANGED') throw error;
+            fail(502, 'CANCEL_FAILED', '无法确认取消结果，请刷新查看任务状态。');
+        } finally {
+            this.requestSync(true);
+        }
+        return this.get(id);
     }
 
     list(page) {
@@ -122,7 +176,8 @@ class BuildService {
         const pages = Math.max(1, Math.ceil(history.length / PAGE_SIZE));
         page = Math.min(page, pages);
         return {
-            running: this.running(), queue: this.waiting(), limit: LIMIT,
+            running: this.running().map(task => ({ ...task, canCancel: canCancel(task) })),
+            queue: this.waiting(), limit: LIMIT,
             history: history.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(withVersion),
             page, pages, total: history.length, pageSize: PAGE_SIZE,
             lastSync: this.lastSync, error: this.error,
@@ -168,9 +223,9 @@ class BuildService {
         for (const run of runs) {
             const old = known.get(run.id);
             if (old?.completedAt && old.attempt === run.run_attempt && run.status === 'completed') continue;
-            const task = old || { id: 'gh-' + run.id, branch: run.head_branch, sha: run.head_sha,
-                createdAt: run.created_at, runId: run.id, team: '', jobs: {} };
             const jobs = await this.github.jobs(run.id);
+            const task = (old && this.tasks.get(old.id)) || { id: 'gh-' + run.id, branch: run.head_branch, sha: run.head_sha,
+                createdAt: run.created_at, runId: run.id, team: '', jobs: {} };
             for (const [platform, job] of Object.entries(jobs)) {
                 const prior = task.jobs[platform];
                 if (prior?.jobId === job.jobId) {
@@ -179,9 +234,11 @@ class BuildService {
                 }
             }
             const completed = run.status === 'completed';
+            const cancelling = task.status === 'cancelling' && run.run_attempt === 1 && Date.now() - task.cancelAt < 120000;
+            const result = ['success', 'cancelled'].includes(run.conclusion) ? run.conclusion : 'failed';
             this.save({
                 ...task, jobs, sha: run.head_sha, attempt: run.run_attempt, number: run.run_number,
-                status: completed ? run.conclusion === 'success' ? 'success' : run.conclusion === 'cancelled' ? 'cancelled' : 'failed' : 'running',
+                status: completed ? result : cancelling ? 'cancelling' : 'running',
                 completedAt: completed ? run.updated_at : null,
                 message: task.sha !== run.head_sha ? 'GitHub 实际构建的提交与排队时不同，请核对版本。' : task.message
             });
@@ -226,7 +283,11 @@ class BuildService {
 
     async dispatchNext() {
         for (const task of this.waiting()) {
-            if (await this.github.head(task.branch) !== task.sha) {
+            if (this.tasks.get(task.id).status !== 'queued') continue;
+            const head = await this.github.head(task.branch);
+            // 查询分支期间，用户可能已经从队列中移除了这一单。
+            if (this.tasks.get(task.id).status !== 'queued') continue;
+            if (head !== task.sha) {
                 this.lastBranches = 0;
                 this.finish(task, 'failed', '排队期间分支已更新，请刷新分支后重新提交。');
                 continue;

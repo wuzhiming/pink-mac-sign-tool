@@ -19,18 +19,29 @@ function createBuildRouter(service) {
         res.json(service.list(page));
     }));
     router.get('/:id', handle((req, res) => res.json(service.get(req.params.id))));
-    router.post('/', express.json({ limit: '4kb' }), handle(async (req, res) => {
+    router.use(express.json({ limit: '4kb' }), (req, res, next) => {
+        if (req.method !== 'POST') return next();
         if (!req.is('application/json')) fail(415, 'JSON_REQUIRED', '请使用 application/json。');
         const origin = req.get('origin');
         if (origin && !['http://' + req.get('host'), 'https://' + req.get('host')].includes(origin)) {
             fail(403, 'INVALID_ORIGIN', '请从当前站点提交打包任务。');
         }
+        next();
+    });
+    router.post('/:id/cancel/prepare', handle((req, res) => {
+        res.json(service.prepareCancel(req.params.id));
+    }));
+    router.post('/:id/cancel', handle(async (req, res) => {
+        const task = await service.cancel(req.params.id, req.body?.token);
+        res.status(task.status === 'cancelling' ? 202 : 200).json(task);
+    }));
+    router.post('/', handle(async (req, res) => {
         const task = await service.submit(req.body, req.get('Idempotency-Key'));
         res.status(202).json(service.get(task.id));
     }));
     router.use((err, req, res, next) => {
         if (err.status === 429) res.set('Retry-After', '20');
-        if (err.status >= 400 && err.status < 500) {
+        if ((err.status >= 400 && err.status < 500) || err.code === 'CANCEL_FAILED') {
             const error = err.type ? { code: 'INVALID_BODY', message: '请检查 JSON 格式和大小。' }
                 : { code: err.code, message: err.message };
             return res.status(err.status).json({ error });

@@ -49,7 +49,7 @@ async function setup(t, github = mock()) {
     const post = (args, key, headers) => fetch(base, { method: 'POST', body: JSON.stringify(args),
         headers: { 'Content-Type': 'application/json', ...(key && { 'Idempotency-Key': key }), ...headers } });
     const get = async query => (await fetch(base + query)).json();
-    return { service, github, post, get };
+    return { service, github, post, get, base };
 }
 
 test('gh 分页读取分支，按文件筛选，触发时显式关闭公证且不传 Team', async () => {
@@ -212,4 +212,113 @@ test('分支更新或同步失败时不提交错误的版本', async t => {
     assert.ok(service.error);
     assert.equal(service.waiting().length, 1);
     assert.equal(github.sent.length, 0);
+});
+
+function cancelClock(t) {
+    const start = Date.now();
+    let elapsed = 0;
+    t.mock.method(Date, 'now', () => start + elapsed);
+    return ms => { elapsed += ms; };
+}
+
+test('取消确认绑定任务，满 5 秒才接受，过期和重复确认均无效', async t => {
+    const advance = cancelClock(t);
+    const { github, service, get, base } = await setup(t);
+    github.runsData = [run(100, 'in_progress')];
+    const a = await service.submit({ team: 'A' });
+    const b = await service.submit({ team: 'B' });
+    await service.syncing;
+    const cancel = (id, token, origin) => fetch(base + '/' + id + '/cancel' + (token ? '' : '/prepare'), {
+        method: 'POST', body: JSON.stringify({ token }),
+        headers: { 'Content-Type': 'application/json', ...(origin && { origin }) }
+    });
+    assert.equal((await cancel(a.id, null, 'https://example.org')).status, 403);
+    assert.equal((await cancel('gh-100')).status, 409);
+    const { waitMs, token } = await (await cancel(a.id)).json();
+    assert.equal(waitMs, 5000);
+    advance(4999);
+    assert.equal((await (await cancel(a.id, token)).json()).error.code, 'TOO_EARLY');
+    assert.equal(service.waiting().length, 2);
+    advance(1);
+    assert.equal((await cancel(b.id, token)).status, 409);
+    assert.equal((await (await cancel(a.id, token)).json()).status, 'cancelled');
+    assert.equal((await get('/' + b.id)).position, 1);
+    assert.equal((await cancel(a.id, token)).status, 409);
+    const expired = await (await cancel(b.id)).json();
+    advance(120001);
+    assert.equal((await cancel(b.id, expired.token)).status, 409);
+    assert.equal(github.sent.length, 0);
+});
+
+test('取消分支检查中的排队任务，检查返回后不再派发', async t => {
+    const advance = cancelClock(t);
+    const { service, github } = await setup(t);
+    const head = Promise.withResolvers();
+    const checking = Promise.withResolvers();
+    github.head = () => { checking.resolve(); return head.promise; };
+    const task = await service.submit({});
+    await checking.promise;
+    const { token } = service.prepareCancel(task.id);
+    advance(5000);
+    await service.cancel(task.id, token);
+    head.resolve(sha);
+    await service.syncing;
+    assert.equal(service.get(task.id).status, 'cancelled');
+    assert.equal(github.sent.length, 0);
+});
+
+test('取消进行中的任务只请求一次，远端确认结束后再派发下一单', async t => {
+    const advance = cancelClock(t);
+    const { service, github, base } = await setup(t);
+    const calls = [];
+    github.run = async id => run(id, 'in_progress');
+    github.cancel = async id => calls.push(id);
+    const first = await service.submit({});
+    await service.syncing;
+    const second = await service.submit({});
+    await service.syncing;
+    const { token } = service.prepareCancel(first.id);
+    const concurrent = service.prepareCancel(first.id);
+    const stale = service.prepareCancel(second.id);
+    advance(5000);
+    const res = await fetch(base + '/' + first.id + '/cancel', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token })
+    });
+    assert.equal(res.status, 202);
+    await service.syncing;
+    assert.equal(service.get(first.id).status, 'cancelling');
+    assert.equal(service.get(second.id).position, 1);
+    await assert.rejects(service.cancel(first.id, concurrent.token), { code: 'STATE_CHANGED' });
+    github.runsData = [{ ...run(1), conclusion: 'cancelled' }];
+    await service.requestSync(true);
+    assert.equal(service.get(first.id).status, 'cancelled');
+    assert.equal(service.get(second.id).status, 'running');
+    await assert.rejects(service.cancel(second.id, stale.token), { code: 'STATE_CHANGED' });
+    assert.deepEqual(calls, [1]);
+});
+
+test('远端取消失败后可以重试，禁止取消已重跑的任务', async t => {
+    const advance = cancelClock(t);
+    const { service, github } = await setup(t);
+    const task = await service.submit({});
+    await service.syncing;
+    github.run = async id => run(id, 'in_progress');
+    github.cancel = async () => { throw new Error('offline'); };
+    const { token } = service.prepareCancel(task.id);
+    advance(5000);
+    await assert.rejects(service.cancel(task.id, token), { code: 'CANCEL_FAILED' });
+    await service.syncing;
+    assert.equal(service.get(task.id).canCancel, true);
+    const retry = service.prepareCancel(task.id);
+    github.run = async id => ({ ...run(id, 'in_progress'), run_attempt: 2 });
+    advance(5000);
+    await assert.rejects(service.cancel(task.id, retry.token), { code: 'STATE_CHANGED' });
+});
+
+test('gh 取消使用标准工作流取消接口，接受空响应', async () => {
+    const api = createGitHub(async args => {
+        assert.deepEqual(args, ['repos/SUD-GLOBAL/PinK/actions/runs/123/cancel', '--method', 'POST']);
+        return '';
+    });
+    await api.cancel(123);
 });

@@ -97,6 +97,7 @@ function createGitHub(call = gh) {
             }
         },
         run(id) { return json(`${RUNS}/${id}`); },
+        cancel(id) { return call([`${RUNS}/${id}/cancel`, '--method', 'POST']); },
         async jobs(id) {
             return summarizeJobs(await pages(`${RUNS}/${id}/jobs?per_page=100`, 'jobs'));
         },
