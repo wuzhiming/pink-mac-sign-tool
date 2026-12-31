@@ -79,6 +79,70 @@ test('gh 分页读取分支，按文件筛选，触发时显式关闭公证且�
     assert.doesNotMatch(calls[2].join(' '), /team|QA/i);
 });
 
+test('旧任务重跑出现在第二页时，首次同步仍能发现运行中的任务和最近完成的安装包', async t => {
+    const old = new Date(Date.now() - 10 * 86400000).toISOString();
+    const first = Array.from({ length: 100 }, (_, i) => ({ ...run(200 - i), created_at: old, updated_at: old }));
+    const second = [
+        { ...run(2, 'in_progress'), created_at: old, run_attempt: 2 },
+        { ...run(1), created_at: old, run_attempt: 3 }
+    ];
+    const api = createGitHub(async ([path]) => {
+        const page = new URL(path, 'https://api.github.com').searchParams.get('page');
+        return JSON.stringify({ workflow_runs: page === '1' ? first : second });
+    });
+    const github = mock();
+    github.runs = api.runs;
+    const { service } = await setup(t, github);
+    await service.submit({});
+    await service.syncing;
+    const { running, queue, history } = service.list(1);
+    assert.equal(github.sent.length, 0);
+    assert.equal(queue.length, 1);
+    assert.deepEqual(running.map(task => task.runId), [2]);
+    assert.deepEqual(history.map(task => task.runId), [1]);
+});
+
+test('构建跳过时优先展示后续准备步骤的失败，并保留另一平台的下载', async t => {
+    const { github, service } = await setup(t);
+    github.runsData = [{ ...run(1), conclusion: 'failure' }];
+    github.jobs = async () => summarizeJobs([
+        { id: 10, name: 'release / build-windows / prepare / first', conclusion: 'success' },
+        { id: 11, name: 'release / build-windows / prepare / second', conclusion: 'failure' },
+        { id: 12, name: 'release / build-windows / build-windows', conclusion: 'skipped' },
+        { id: 13, name: 'release / build-macos / build-macos', conclusion: 'success' }
+    ]);
+    await service.requestSync(true);
+    await Promise.all(service.fetching.values());
+    const [task] = service.list(1).history;
+    assert.equal(task.jobs.windows.status, 'failure');
+    assert.equal(task.jobs.windows.jobId, 11);
+    assert.ok(task.jobs.macos.downloads.zip);
+    assert.deepEqual(github.logs, [13]);
+});
+
+test('重查已结束却仍显示准备中的旧缓存，修正后继续复用缓存', async t => {
+    const { github, service } = await setup(t);
+    const jobs = [
+        { id: 1, name: 'release / build-macos / prepare', conclusion: 'success' },
+        { id: 2, name: 'release / build-macos / build-macos', conclusion: 'skipped' }
+    ];
+    const stale = summarizeJobs(jobs);
+    assert.equal(stale.macos.status, 'preparing');
+    const completed = run(101);
+    github.runsData = [completed];
+    service.save({ id: 'cached', runId: 101, sha, attempt: 1, status: 'success',
+        completedAt: completed.updated_at, jobs: stale });
+    let reads = 0;
+    github.jobs = async (id, ended) => {
+        reads++;
+        return summarizeJobs(jobs, ended);
+    };
+    await service.requestSync(true);
+    await service.requestSync(true);
+    assert.equal(service.get('cached').jobs.macos.status, 'skipped');
+    assert.equal(reads, 1);
+});
+
 test('只提取对应平台的 CDN 安装包，忽略元数据和其他地址', () => {
     const base = 'https://download.cocos.org/pink/PinK-darwin-arm64-1-2-3';
     const log = [base + '.dmg', base + '.zip', base + '.zip.json', base + '.dmg.zip',

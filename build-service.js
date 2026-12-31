@@ -223,8 +223,11 @@ class BuildService {
         }
         for (const run of runs) {
             const old = known.get(run.id);
-            if (old?.completedAt && old.attempt === run.run_attempt && run.status === 'completed') continue;
-            const jobs = await this.github.jobs(run.id);
+            const completed = run.status === 'completed';
+            // 修正旧缓存中已结束但仍显示为准备中的平台。
+            if (old?.completedAt && old.attempt === run.run_attempt && completed &&
+                !Object.values(old.jobs).some(job => job.status === 'preparing')) continue;
+            const jobs = await this.github.jobs(run.id, completed);
             const task = (old && this.tasks.get(old.id)) || { id: 'gh-' + run.id, branch: run.head_branch, sha: run.head_sha,
                 createdAt: run.created_at, runId: run.id, team: '', jobs: {} };
             for (const [platform, job] of Object.entries(jobs)) {
@@ -234,7 +237,6 @@ class BuildService {
                     job.retryAt = prior.retryAt;
                 }
             }
-            const completed = run.status === 'completed';
             const cancelling = task.status === 'cancelling' && run.run_attempt === 1 && Date.now() - task.cancelAt < 120000;
             const result = ['success', 'cancelled'].includes(run.conclusion) ? run.conclusion : 'failed';
             this.save({
