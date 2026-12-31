@@ -9,6 +9,7 @@ const { createBuildRouter } = require('../build-api');
 const { createGitHub, downloads, summarizeJobs } = require('../build-github');
 
 const sha = 'a'.repeat(40);
+const committedAt = '2026-01-02T03:04:05Z';
 function run(id, status = 'completed') {
     const time = new Date(Date.now() - id * 1000).toISOString();
     return { id, status, head_branch: 'main', head_sha: sha, run_number: id, run_attempt: 1,
@@ -19,7 +20,7 @@ function mock() {
     return {
         sent: [], runsData: [], logs: [], reads: 0,
         async branches() { this.reads++; return [{ name: 'main', sha }]; },
-        async version() { return null; },
+        async revision() { return { version: null, committedAt: null }; },
         async head() { return sha; },
         async dispatch(task) {
             this.sent.push(task);
@@ -62,15 +63,16 @@ test('gh 分页读取分支，按文件筛选，触发时显式关闭公证且�
         if (args[0] === 'graphql') return JSON.stringify({ data: { repository: {
             b0: null, p0: { text: '{"pinkVersion":"0.0.1.0"}' },
             b1: { oid: sha }, p1: { text: 'invalid' },
-            b2: { oid: sha }, p2: { text: '{"pinkVersion":"0.0.2.6","version":"1.145.3"}' }
+            b2: { oid: sha }, p2: { text: '{"pinkVersion":"0.0.2.6","version":"1.145.3"}' }, c2: { committedDate: committedAt }
         } } });
         return '{"workflow_run_id":12345678901}';
     });
     assert.deepEqual(await api.branches(), [
-        { name: 'main', sha, version: '0.0.2.6' },
-        { name: 'feat/test', sha, version: null }
+        { name: 'main', sha, version: '0.0.2.6', committedAt },
+        { name: 'feat/test', sha, version: null, committedAt: null }
     ]);
     assert.ok(calls[1].at(-1).includes(sha + ':product.json'));
+    assert.ok(calls[1].at(-1).includes('c2:object(expression:"' + sha + '"){... on Commit{committedDate}}'));
     assert.match(calls[1].at(-1), /\.github\/workflows\/pink-release-ext\.yml/);
     assert.equal(await api.dispatch({ branch: 'feat/test', platform: 'both', notarize: false, team: 'QA' }), 12345678901);
     assert.ok(calls[2].includes('ref=feat/test'));
@@ -184,30 +186,36 @@ test('HTTP 默认值、分支校验、跨站限制、幂等重试和 Team', asyn
     assert.equal(github.reads, 1);
 });
 
-test('任务入队时保存版本，分支更新不改变排队和运行记录的版本', async t => {
+test('入队时保存版本和提交时间，实际构建的 SHA 变化时更新两者', async t => {
     const { github, service, get, post } = await setup(t);
-    const ref = { name: 'main', sha, version: '0.0.2.6' };
+    const ref = { name: 'main', sha, version: '0.0.2.6', committedAt };
     github.branches = async () => [ref];
     const first = await (await post({})).json();
     await service.syncing;
     const second = await (await post({})).json();
     await service.syncing;
     ref.version = '0.0.2.7';
+    ref.committedAt = '2026-01-04T05:06:07Z';
     const { running, queue } = await get('');
     assert.equal(running[0].version, '0.0.2.6');
     assert.equal(queue[0].version, '0.0.2.6');
+    assert.equal(running[0].committedAt, committedAt);
+    assert.equal(queue[0].committedAt, committedAt);
     assert.equal((await get('/' + first.id)).version, '0.0.2.6');
     assert.equal((await get('/' + second.id)).version, '0.0.2.6');
-    github.runsData = [{ ...run(1, 'in_progress'), head_sha: 'b'.repeat(40) }];
-    github.version = async commit => commit === 'b'.repeat(40) ? '0.0.2.8' : null;
+    const nextSha = 'b'.repeat(40);
+    github.runsData = [{ ...run(1, 'in_progress'), head_sha: nextSha, head_commit: { id: nextSha, timestamp: ref.committedAt } }];
+    github.revision = async commit => ({ version: commit === nextSha ? '0.0.2.8' : null, committedAt: null });
     await service.requestSync(true);
     assert.equal((await get('/' + first.id)).version, '0.0.2.8');
+    assert.equal((await get('/' + first.id)).committedAt, ref.committedAt);
+    assert.equal((await get('/' + second.id)).committedAt, committedAt);
 });
 
 test('从 GitHub 同步的运行任务和旧队列按同一提交补查一次版本', async t => {
     const { github, service, get } = await setup(t);
     const reads = [];
-    github.version = async commit => { reads.push(commit); return '0.0.2.5'; };
+    github.revision = async commit => { reads.push(commit); return { version: '0.0.2.5', committedAt }; };
     github.runsData = [run(100, 'in_progress')];
     service.save({ id: 'legacy', sha, status: 'queued', jobs: {} });
     await service.requestSync(true);
@@ -215,7 +223,28 @@ test('从 GitHub 同步的运行任务和旧队列按同一提交补查一次版
     const { running, queue } = await get('');
     assert.equal(running[0].version, '0.0.2.5');
     assert.equal(queue[0].version, '0.0.2.5');
+    assert.equal(running[0].committedAt, committedAt);
+    assert.equal(queue[0].committedAt, committedAt);
     assert.deepEqual(reads, [sha]);
+});
+
+test('已完成的旧记录从运行列表补齐提交时间，不重读 Job、日志或用打包日期代替', async t => {
+    const { service, github, get } = await setup(t);
+    const old = run(1);
+    service.save({ id: 'cached', runId: 1, sha, attempt: 1, status: 'success', completedAt: old.updated_at,
+        jobs: { macos: { status: 'success', downloads: { dmg: 'https://download.cocos.org/pink/PinK-darwin-arm64-1.2.3.dmg' } } } });
+    github.jobs = async () => { throw Error('unexpected jobs query'); };
+    github.runsData = [{ ...old, head_commit: null }];
+    await service.requestSync(true);
+    assert.equal((await get('/cached')).committedAt, undefined);
+    github.runsData = [{ ...old, head_commit: { id: sha, timestamp: committedAt } }];
+    await service.requestSync(true);
+    const { history, error } = await get('');
+    assert.equal(error, '');
+    assert.equal(history[0].committedAt, committedAt);
+    assert.equal(history[0].completedAt, old.updated_at);
+    assert.equal((await get('/cached')).committedAt, committedAt);
+    assert.deepEqual(github.logs, []);
 });
 
 test('已有外部构建时等待，10 个排队后拒收第 11 个，按入队顺序派发', async t => {

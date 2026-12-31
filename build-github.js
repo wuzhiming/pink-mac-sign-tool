@@ -69,6 +69,16 @@ function createGitHub(call = gh) {
         const data = await json(path, '--paginate', '--slurp');
         return data.flatMap(page => field ? page[field] : page);
     }
+    function revisionFields(sha, index) {
+        return `p${index}:object(expression:"${sha}:product.json"){... on Blob{text}}
+                c${index}:object(expression:"${sha}"){... on Commit{committedDate}}`;
+    }
+    function revision(repository, index) {
+        return {
+            version: branchVersion(repository['p' + index]?.text),
+            committedAt: repository['c' + index]?.committedDate ?? null
+        };
+    }
     return {
         async branches() {
             const refs = await pages(`${REPO}/branches?per_page=100`);
@@ -78,21 +88,20 @@ function createGitHub(call = gh) {
                 const batch = refs.slice(i, i + 50);
                 const fields = batch.map(({ commit }, index) =>
                     `b${index}:object(expression:"${commit.sha}:.github/workflows/${WORKFLOW}"){... on Blob{oid}}
-                     p${index}:object(expression:"${commit.sha}:product.json"){... on Blob{text}}`);
+                     ${revisionFields(commit.sha, index)}`);
                 const query = `query{repository(owner:"SUD-GLOBAL",name:"PinK"){${fields.join(' ')}}}`;
                 const { data } = await json('graphql', '-f', 'query=' + query);
                 batch.forEach(({ name, commit }, index) => {
                     if (!data.repository['b' + index]?.oid) return;
-                    const version = branchVersion(data.repository['p' + index]?.text);
-                    eligible.push({ name, sha: commit.sha, version });
+                    eligible.push({ name, sha: commit.sha, ...revision(data.repository, index) });
                 });
             }
             return eligible.sort((a, b) => a.name === 'main' ? -1 : b.name === 'main' ? 1 : a.name.localeCompare(b.name));
         },
-        async version(sha) {
-            const text = await call([`${REPO}/contents/product.json?ref=${encodeURIComponent(sha)}`,
-                '-H', 'Accept: application/vnd.github.raw+json']);
-            return branchVersion(text);
+        async revision(sha) {
+            const query = `query{repository(owner:"SUD-GLOBAL",name:"PinK"){${revisionFields(sha, 0)}}}`;
+            const { data } = await json('graphql', '-f', 'query=' + query);
+            return revision(data.repository, 0);
         },
         async head(branch) {
             const path = branch.split('/').map(encodeURIComponent).join('/');

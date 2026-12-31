@@ -123,6 +123,8 @@ curl -fsS 'http://localhost:3000/api/builds?days=7&page=1'
 
 列表响应包含 `running`、`queue`、`history`、`page`、`pages`、`pageSize`、`total`、`lastSync` 和 `error`。首次同步时 `lastSync` 为 0，请稍后再查。任务中的 `jobs.windows` 和 `jobs.macos` 分别包含状态、起止时间和 `downloads`。
 
+分支和打包任务的 `committedAt` 表示对应 SHA 的提交时间，任务的 `completedAt` 表示打包完成时间。页面按浏览器本地时区显示，鼠标悬停可查看完整时间。GitHub 未提供提交时间时，页面会省略该时间。
+
 下面的 POST **会发起真实打包**。请求体为 JSON，参数都可省略。平台支持 `both`、`windows`、`macos`，Team 最多 32 个字符。每次新任务生成一个请求标识，同一次请求超时重试时沿用原标识。
 
 ```bash
