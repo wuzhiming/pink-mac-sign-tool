@@ -59,10 +59,17 @@
                     <div>
                         <div class="build-heading">
                             <label for="build-branch">分支</label>
-                            <span class="build-meta" id="build-sha"></span>
+                            <span class="build-revision" id="build-revision">
+                                <span class="build-state" id="build-version"></span>
+                                <span class="build-meta" id="build-sha"></span>
+                            </span>
                             <button type="button" class="build-action" id="build-refresh">刷新分支</button>
                         </div>
-                        <select id="build-branch" required disabled><option value="">正在读取分支…</option></select>
+                        <div class="build-select">
+                            <select id="build-branch" aria-describedby="build-revision" required disabled>
+                                <option value="">正在读取分支…</option>
+                            </select>
+                        </div>
                     </div>
                     <div>打包平台
                         <div class="build-platform" role="group" aria-label="打包平台">

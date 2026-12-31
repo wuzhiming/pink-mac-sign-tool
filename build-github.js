@@ -83,6 +83,11 @@ function createGitHub(call = gh) {
             }
             return eligible.sort((a, b) => a.name === 'main' ? -1 : b.name === 'main' ? 1 : a.name.localeCompare(b.name));
         },
+        async version(sha) {
+            const text = await call([`${REPO}/contents/product.json?ref=${encodeURIComponent(sha)}`,
+                '-H', 'Accept: application/vnd.github.raw+json']);
+            return branchVersion(text);
+        },
         async head(branch) {
             const path = branch.split('/').map(encodeURIComponent).join('/');
             try {

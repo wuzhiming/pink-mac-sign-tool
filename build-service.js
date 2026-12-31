@@ -37,7 +37,7 @@ function withVersion(task) {
             if (match) return { ...task, version: match[1] };
         }
     }
-    return { ...task, version: null };
+    return { ...task, version: task.version ?? null };
 }
 
 // 单进程负责整个队列。每次状态变化立即落盘，浏览器断开不影响任务。
@@ -107,7 +107,8 @@ class BuildService {
         const duplicate = existing();
         if (duplicate) return duplicate;
         if (this.waiting().length >= LIMIT) fail(429, 'QUEUE_FULL', '已有 10 个任务在排队，请等一个任务开始后再提交。');
-        const task = { id: randomUUID(), ...args, sha: ref.sha, createdAt: new Date().toISOString(), status: 'queued', jobs: {} };
+        const task = { id: randomUUID(), ...args, sha: ref.sha, version: ref.version ?? null,
+            createdAt: new Date().toISOString(), status: 'queued', jobs: {} };
         this.save(task, key || null);
         this.requestSync(true);
         return task;
@@ -176,7 +177,7 @@ class BuildService {
         const pages = Math.max(1, Math.ceil(history.length / PAGE_SIZE));
         page = Math.min(page, pages);
         return {
-            running: this.running().map(task => ({ ...task, canCancel: canCancel(task) })),
+            running: this.running().map(task => ({ ...withVersion(task), canCancel: canCancel(task) })),
             queue: this.waiting(), limit: LIMIT,
             history: history.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(withVersion),
             page, pages, total: history.length, pageSize: PAGE_SIZE,
@@ -238,6 +239,7 @@ class BuildService {
             const result = ['success', 'cancelled'].includes(run.conclusion) ? run.conclusion : 'failed';
             this.save({
                 ...task, jobs, sha: run.head_sha, attempt: run.run_attempt, number: run.run_number,
+                version: task.sha === run.head_sha ? task.version : undefined,
                 status: completed ? result : cancelling ? 'cancelling' : 'running',
                 completedAt: completed ? run.updated_at : null,
                 message: task.sha !== run.head_sha ? 'GitHub 实际构建的提交与排队时不同，请核对版本。' : task.message
@@ -245,6 +247,24 @@ class BuildService {
         }
         if (!this.running().length) await this.dispatchNext();
         this.fillLinks();
+        await this.fillVersions();
+    }
+
+    // 旧队列和从 GitHub 同步的任务没有入队时的版本，按实际提交补齐并保存。
+    async fillVersions() {
+        const tasks = [...this.running(), ...this.waiting()].filter(task => task.version === undefined);
+        for (const sha of new Set(tasks.map(task => task.sha))) {
+            let version;
+            try {
+                version = this.refs?.find(ref => ref.sha === sha)?.version ?? await this.github.version(sha);
+            } catch {
+                continue;
+            }
+            for (const task of tasks) {
+                const current = this.tasks.get(task.id);
+                if (current?.sha === sha) this.save({ ...current, version });
+            }
+        }
     }
 
     fillLinks() {
