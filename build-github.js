@@ -26,17 +26,23 @@ function downloads(log, platform) {
     return links;
 }
 
-function summarizeJobs(jobs) {
+function summarizeJobs(jobs, completed = false) {
     const result = {};
     for (const platform of ['windows', 'macos']) {
         const group = jobs.filter(job => job.name.includes(`/ build-${platform} /`));
         const build = group.find(job => job.name.endsWith(`/ build-${platform}`));
-        const job = build && build.conclusion !== 'skipped' ? build : group.find(item => item.conclusion !== 'skipped');
+        // 构建被跳过时，前置任务的成功不能掩盖后续步骤失败。
+        const job = build && build.conclusion !== 'skipped' ? build :
+            group.find(item => ['failure', 'timed_out', 'startup_failure', 'action_required'].includes(item.conclusion))
+            ?? group.find(item => item.conclusion === 'cancelled')
+            ?? group.find(item => !item.conclusion)
+            ?? group.find(item => item.conclusion !== 'skipped');
         if (!job) continue;
         const preparing = job !== build;
+        const pending = preparing && (!job.conclusion || job.conclusion === 'success');
         result[platform] = {
             jobId: job.id,
-            status: preparing && (!job.conclusion || job.conclusion === 'success') ? 'preparing' : job.conclusion || job.status,
+            status: pending ? (completed ? 'skipped' : 'preparing') : job.conclusion || job.status,
             startedAt: preparing || job.status === 'queued' ? null : job.started_at,
             completedAt: preparing ? null : job.completed_at,
             downloads: {}
@@ -106,18 +112,20 @@ function createGitHub(call = gh) {
             return result.workflow_run_id;
         },
         async runs(since) {
-            // 按完成时间过滤，包含跨天完成的构建。常规轮询只需请求一页。
-            const runs = [];
+            // 重跑保留最初的创建时间，因此每页都要检查。翻页时新增的运行可能导致重复。
+            const runs = new Map();
             for (let page = 1; ; page++) {
-                const { workflow_runs: batch } = await json(`${RELEASE}/runs?per_page=100&page=${page}`);
-                runs.push(...batch.filter(r => r.status !== 'completed' || Date.parse(r.updated_at) >= since));
-                if (batch.length < 100 || Date.parse(batch.at(-1).created_at) < since) return runs;
+                const { workflow_runs: batch } = await json(`${RELEASE}/runs?per_page=100&page=${page}&exclude_pull_requests=true`);
+                for (const run of batch) {
+                    if (run.status !== 'completed' || Date.parse(run.updated_at) >= since) runs.set(run.id, run);
+                }
+                if (batch.length < 100) return [...runs.values()];
             }
         },
         run(id) { return json(`${RUNS}/${id}`); },
         cancel(id) { return call([`${RUNS}/${id}/cancel`, '--method', 'POST']); },
-        async jobs(id) {
-            return summarizeJobs(await pages(`${RUNS}/${id}/jobs?per_page=100`, 'jobs'));
+        async jobs(id, completed) {
+            return summarizeJobs(await pages(`${RUNS}/${id}/jobs?per_page=100`, 'jobs'), completed);
         },
         async links(jobId, platform) {
             return downloads(await call([`${REPO}/actions/jobs/${jobId}/logs`]), platform);
